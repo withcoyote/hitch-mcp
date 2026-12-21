@@ -1,6 +1,6 @@
 // Each enrolled worker has one callback. Task text and worker capabilities never enter a webhook.
 import { boundedText, canonical, open, randomToken, seal, sha256hex, signingKey } from './crypto.mjs';
-import { post, signedHeaders } from './deliveries.mjs';
+import { logWake, post, signedHeaders } from './deliveries.mjs';
 import { activeCrewWorker, authenticateCrewWorker, CREW_LIMITS, CrewError, maintainCrew } from './crew.mjs';
 import { Refused } from './events.mjs';
 import { clientProfile } from './oauth.mjs';
@@ -240,9 +240,11 @@ export async function deliverCrew(env, clock = () => Date.now(), maintenance = {
       // this dispatch fence, so removing a never-sent attempt cannot affect a later send.
       await statement(env, 'UPDATE crew_deliveries SET attempts = MAX(0, attempts - 1), attempt_token = NULL WHERE notification_id = ? AND sub_id = ? AND attempt_token = ?', item.notification_id, item.sub_id, lease).run();
     }
-    await statement(env, `UPDATE crew_deliveries SET state = ?, status = ?, lease = NULL, attempt_token = NULL,
+    const settled = await statement(env, `UPDATE crew_deliveries SET state = ?, status = ?, lease = NULL, attempt_token = NULL,
       next_at = ?, updated_at = ? WHERE notification_id = ? AND sub_id = ? AND state = 'sending' AND lease = ?`,
     state, status, done + delay, done, item.notification_id, item.sub_id, lease).run();
+    // A policy hold is retried every minute for a day, so only tried and failed wakes go to the owner's log.
+    if (settled.meta?.changes && (attempted || state === 'failed')) await logWake(env, state, attempted, status, attempts, 'crew task');
   }
   return sent;
 }

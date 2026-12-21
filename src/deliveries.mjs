@@ -3,6 +3,7 @@ import { open, randomToken, signWebhook } from './crypto.mjs';
 import { identityEnabled, identityId, projectAllowed } from './identities.mjs';
 import { clientProfile, clientProfileOfGrant } from './oauth.mjs';
 import { callbackHosts, permittedCallback } from './callbacks.mjs';
+import { logEvent } from './gateway-log.mjs';
 
 const CALLBACK_MS = 10_000, STUCK_MS = 2 * 60_000, WAKES_PER_HOUR = 12, PER_RUN = 20, HOLD_MS = 24 * 60 * 60_000;
 // Both timestamps are supplied from the current clock. Stored rows alone do not
@@ -79,6 +80,16 @@ async function destinationScope(env, identity, now) {
 }
 
 const sourceKind = event => event?.name === 'capy.thread.mention' ? 'thread' : event?.name === 'capy.issue.activity' ? 'issue' : null;
+const sourceKindOf = body => { try { return sourceKind(JSON.parse(body)) ?? 'event'; } catch { return 'event'; } };
+
+// One log line for a wake that was tried or held, in the owner's log. A cancelled wake was withdrawn, not tried.
+// what names the kind of wake, from a fixed list.
+export function logWake(env, state, attempted, status, attempts, what) {
+  const outcome = state === 'pending' ? (attempted ? 'retrying' : 'held') : state === 'not_sent' ? 'failed' : state;
+  const reason = attempted ? (status === null ? 'no_answer' : 'http_' + status) : state === 'not_sent' ? 'signing_failed' : 'held_by_policy';
+  if (state === 'cancelled') return;
+  return logEvent(env, { kind: 'wake', status: outcome, reason, detail: what + (attempted ? ' · attempt ' + attempts : '') });
+}
 const STORED_KIND = "COALESCE(deliveries.source_kind, CASE json_extract(deliveries.body, '$.name') WHEN 'capy.thread.mention' THEN 'thread' WHEN 'capy.issue.activity' THEN 'issue' END)";
 const STORED_PROJECT = "json_extract(deliveries.body, '$.data.projectId')";
 
@@ -142,8 +153,9 @@ export async function deliver(env, clock) {
   await env.DB.prepare("UPDATE deliveries SET state = 'pending', claim = NULL, updated_at = ? WHERE identity_id = ? AND state = 'sending' AND updated_at <= ?").bind(start, identity, start - STUCK_MS).run();
   await env.DB.prepare("UPDATE deliveries SET state = 'cancelled', claim = NULL, updated_at = ? WHERE identity_id = ? AND state = 'pending' AND NOT " + STANDING).bind(clock(), identity).run();
   const expireAt = clock();
-  await env.DB.prepare("UPDATE deliveries SET state = 'cancelled', updated_at = ? WHERE identity_id = ? AND state = 'pending' AND created_at <= ?")
-    .bind(expireAt, identity, expireAt - HOLD_MS).run();
+  const dropped = (await env.DB.prepare("UPDATE deliveries SET state = 'cancelled', updated_at = ? WHERE identity_id = ? AND state = 'pending' AND created_at <= ?")
+    .bind(expireAt, identity, expireAt - HOLD_MS).run()).meta?.changes;
+  if (dropped) await logEvent(env, { kind: 'wake', status: 'dropped', reason: 'held_a_day', detail: dropped + (dropped === 1 ? ' wake' : ' wakes') + ' still waiting after a day' });
   const destination = await destinationScope(env, identity, clock());
   const dueAt = clock();
   const free = unowned(env, STORED_KIND, 'deliveries.source'), project = projectScope(env, STORED_PROJECT);
@@ -209,7 +221,10 @@ export async function deliver(env, clock) {
         WHERE event_id = ? AND sub = ? AND identity_id = ? AND claim = ? AND state IN ('sending','cancelled') RETURNING state, status, attempts`)
       .bind(Number(attempted), state, Number(attempted), status, Number(reserved && !attempted),
         state === 'pending' ? done + wait * 60_000 : done, done, id, sub, identity, claim).first();
-    if (finished) console.log(JSON.stringify({ event: 'delivery', id, state: finished.state, status: finished.status, attempt: finished.attempts }));
+    if (finished) {
+      console.log(JSON.stringify({ event: 'delivery', id, state: finished.state, status: finished.status, attempt: finished.attempts }));
+      await logWake(env, finished.state, attempted, status, finished.attempts, sourceKindOf(claimed.body) + ' wake');
+    }
   }
   return due.length;
 }

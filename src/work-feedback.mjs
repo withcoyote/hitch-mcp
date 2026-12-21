@@ -2,7 +2,8 @@
 // It does not turn a Capy reply into a completed queue job or transfer responsibility.
 import { capy, CapyError } from './capy.mjs';
 import { canonical, open, randomToken, sha256hex } from './crypto.mjs';
-import { projectScope, signedHeaders } from './deliveries.mjs';
+import { logWake, projectScope, signedHeaders } from './deliveries.mjs';
+import { logEvent } from './gateway-log.mjs';
 import { authenticateCrewWorker } from './crew.mjs';
 import { identityEnabled, identityId, projectAllowed } from './identities.mjs';
 import { isBridgeAuthored } from './bridge-authors.mjs';
@@ -108,6 +109,8 @@ async function scanOne(env, owner, deadline) {
     await sql(env, `UPDATE work_feedback_state SET checked_at=?,problem='feedback_read_unavailable',lease=NULL,lease_until=?
       WHERE namespace=? AND resource_kind=? AND resource_id=? AND epoch=? AND lease=?`,
     failed, status === 403 ? failed + 10 * MINUTE : 0, ...resourceValues(owner), owner.epoch, lease).run();
+    if (error instanceof CapyError) await logEvent(env, { kind: 'capy', status: pause ? 'paused' : 'error', reason: error.reason,
+      detail: 'owner feedback scan' + (status ? ' · HTTP ' + status : '') + (pause ? ' · paused until ' + new Date(pause).toISOString().slice(11, 16) + ' UTC' : '') });
     if (!pause) return false;
     await sql(env, `INSERT INTO state (identity_id,key,value) VALUES (?,'feedback_pause_until',?)
       ON CONFLICT(identity_id,key) DO UPDATE SET value=excluded.value`, identityId(env), String(pause)).run();
@@ -206,9 +209,10 @@ export async function deliverWorkFeedback(env, maintenance = {}) {
     const done = Date.now();
     if (reservedAttempt && !attempted) await sql(env, `UPDATE work_feedback_deliveries SET attempts=MAX(0,attempts-1),attempt_token=NULL
       WHERE notification_id=? AND sub_id=? AND attempt_token=?`, item.notification_id, item.sub_id, lease).run();
-    await sql(env, `UPDATE work_feedback_deliveries SET state=?,status=?,lease=NULL,lease_until=0,attempt_token=NULL,next_at=?,updated_at=?
+    const settled = await sql(env, `UPDATE work_feedback_deliveries SET state=?,status=?,lease=NULL,lease_until=0,attempt_token=NULL,next_at=?,updated_at=?
       WHERE notification_id=? AND sub_id=? AND state='sending' AND lease=?`,
     state, status, done + (attempted ? RETRIES[attempts - 1] ?? 0 : 60_000), done, item.notification_id, item.sub_id, lease).run();
+    if (settled.meta?.changes && attempted) await logWake(env, state, attempted, status, attempts, 'owner feedback');
   }
   return sent;
 }

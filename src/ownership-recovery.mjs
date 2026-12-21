@@ -13,6 +13,7 @@ import { OWNER_RESOLUTION_MIN_AGE_MS as MIN_AGE, listUncertainMutations, uncerta
   ownerResolveUncertainMutation } from './ownership.mjs';
 import { listUncertainCreations, uncertainCreation, ownerResolveUncertainCreation } from './owned-creation.mjs';
 import { escapeHtml } from './html.mjs';
+import { logEvent } from './gateway-log.mjs';
 
 const PATH = '/owner-recovery', PREVIEW_MS = 5 * 60_000, MAX_BODY = 8192, MAX_PREVIEW = 6144;
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,190}$/, WORKER = /^wrk_[A-Za-z0-9_-]{24}$/;
@@ -287,6 +288,8 @@ async function resolveCommit(request, env, fields, requested) {
       project_id: row.project_id, resource_kind: row.resource_kind }, decision, created);
   } catch { notRecorded(); }
   console.log(JSON.stringify({ event: 'owner_resolution', kind: requested.kind, outcome: requested.outcome, resolution: 'owner_resolved' }));
+  await logEvent(env, { kind: 'write', status: 'resolved', reason: requested.kind, identity: row.identity_id,
+    detail: 'the owner recorded it as ' + (requested.outcome === 'applied' ? 'applied' : 'not applied') });
   return response('Decision recorded', [describeRow(requested.kind, row),
     'Recorded as ' + (requested.outcome === 'applied' ? 'applied' : 'not applied') + ' by the bridge owner. ' +
     (requested.kind === 'operation' ? 'The item accepts writes again.' : 'New work in the project is allowed again.') +

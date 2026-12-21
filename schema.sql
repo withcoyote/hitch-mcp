@@ -53,6 +53,12 @@ CREATE TABLE IF NOT EXISTS bridge_posts (
   message_id TEXT PRIMARY KEY, thread TEXT NOT NULL, identity_id TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS bridge_posts_created ON bridge_posts(created_at);
 
+-- The owner's activity log that /owner/logs shows. Fixed labels and numbers only; kept fourteen days, at most 20,000 rows.
+CREATE TABLE IF NOT EXISTS gateway_log (
+  id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL,
+  identity_id TEXT, reason TEXT, detail TEXT);
+CREATE INDEX IF NOT EXISTS gateway_log_at ON gateway_log(at);
+
 CREATE TABLE IF NOT EXISTS state (
   identity_id TEXT NOT NULL DEFAULT 'legacy', key TEXT NOT NULL, value TEXT NOT NULL,
   PRIMARY KEY (identity_id, key));

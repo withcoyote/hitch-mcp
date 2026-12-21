@@ -6,6 +6,7 @@ import { clientProfile, noticeBlock, page, privacyNotice, profileReach, resolved
 import { allIdentityEnvironments, approveIdentity, identityId, resolveProfile } from './identities.mjs';
 import { escapeHtml } from './html.mjs';
 import { ICONS, layout, verdict } from './layout.mjs';
+import { logEvent } from './gateway-log.mjs';
 
 const KEYS_MS = 10 * 60_000, REFETCH_MS = 60_000, SKEW_MS = 60_000;
 let cached = { domain: null, at: 0, tried: 0, keys: new Map() };
@@ -236,6 +237,7 @@ async function revocation(request, env, now, fields, ownerUntil) {
   ]);
   if (!removed.meta.changes) return gone();
   console.log(JSON.stringify({ event: 'connection_revoked', identity: row.identity_id, client: appKind(env, row.redirect_uris) }));
+  await logEvent(env, { kind: 'signin', status: 'revoked', reason: appKind(env, row.redirect_uris), identity: row.identity_id, detail: 'revoked by the owner' });
   return ownerPage(env, { title: 'Connection revoked', state: 'flat', body: '<h1>Connection revoked</h1><p class="lede"><strong>' + shown.name + '</strong> through <strong>' + shown.app +
     '</strong> is no longer connected. The app has to sign in again, with your approval, to use this bridge.</p><div class="actions"><a class="link" href="/approve">Back to the owner page</a></div>' });
 }
@@ -256,7 +258,11 @@ export async function approve(request, env, now) {
     return ownerUntil > clock() ? response : refused();
   }
   // A form posted from another site would carry the owner's login with it, so only this page's own form counts.
-  if (request.headers.get('Origin') !== new URL(request.url).origin) { console.log(JSON.stringify({ event: 'approval', refused: 'origin' })); return refused(); }
+  if (request.headers.get('Origin') !== new URL(request.url).origin) {
+    console.log(JSON.stringify({ event: 'approval', refused: 'origin' }));
+    await logEvent(env, { kind: 'signin', status: 'refused', reason: 'other_origin', identity: null, detail: 'an owner form posted from another site' });
+    return refused();
+  }
   const body = await boundedText(request, 2048);
   if (ownerUntil <= clock()) return refused();
   if (body === null) return home(env, clock(), { title: 'Approval request too large', lead: 'Enter the pairing code again.', status: 413 });
@@ -293,6 +299,8 @@ export async function approve(request, env, now) {
   const approved = await approveIdentity(env, code, chosen, clock(), row.id, ownerUntil);
   // A fixed shape: the outcome, the profile approved and the kind of app. Never a code, request, address or email.
   console.log(JSON.stringify({ event: 'approval', approved, identity: chosen, client: appKind(env, row.redirect_uris) }));
+  if (approved) await logEvent(env, { kind: 'signin', status: 'approved', reason: appKind(env, row.redirect_uris), identity: chosen,
+    detail: (here ? 'approved in the browser that started it' : 'approved from another browser or device') });
   if (!approved) return home(env, clock(), { title: 'No connection is waiting with that code', lead: 'Check the code in the app window. A code stops working after ten minutes.' });
   const app = escape(CLIENT_NAMES[clientProfile([row.redirect_uri], env)] ?? 'The app');
   // In the browser that started the sign-in, this page carries on with it, so the owner never has to switch windows.

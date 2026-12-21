@@ -22,6 +22,7 @@ import { ownershipTools } from './ownership.mjs';
 import { resolveWorkResource, restrictedIdentity } from './capy-access.mjs';
 import { workFeedbackTools } from './work-feedback.mjs';
 import { continuityTools, continuityInstructions } from './continuity.mjs';
+import { logEvent } from './gateway-log.mjs';
 import { connectionDelegationTools } from './crew-connection-delegation.mjs';
 
 const object = z.record(z.string(), z.unknown());
@@ -64,6 +65,8 @@ const REASONS = new Set(['unknown_event', 'invalid_subscription_arguments', 'uns
   'challenge_failed', 'admission_cap_reached', 'invalid_unsubscribe_arguments', 'unknown_target', 'unsupported_scope', 'unknown_tool', 'unclassified',
   'worker_unavailable', 'worker_already_subscribed', 'subscription_conflict']);
 
+// Tool failures that are Capy's answer (or no answer), which the owner's log records. Other failures are the caller's.
+const CAPY_FAILURES = new Set(['upstream_http_error', 'transport_error', 'response_unreadable', 'response_too_large']);
 function server(env, grant, client, ctx, diagnostic) {
   // JSON-RPC refusals can have HTTP status 200. Record only fixed labels at their source.
   const refused = (code, message, reason) => {
@@ -107,6 +110,8 @@ function server(env, grant, client, ctx, diagnostic) {
     // Which tool, and a fixed label for how it went. Never the arguments or the result.
     const failed = result.isError ? { code: result.structuredContent?.error.code ?? result.content[0].text, status: result.structuredContent?.error.status } : {};
     console.log(JSON.stringify({ event: 'tool', tool: tool.name, ok: !result.isError, ...failed, ...(thrown ? { error: thrown } : {}) }));
+    if (result.isError && (CAPY_FAILURES.has(failed.code) || String(failed.code).startsWith('capy_'))) await logEvent(env, { kind: 'capy', status: 'error',
+      reason: failed.code, detail: tool.name + (Number.isInteger(failed.status) ? ' · HTTP ' + failed.status : '') });
     if (!result.isError && !tool.annotations.readOnlyHint && /^bridge_(worker|task)_/.test(tool.name) && ctx?.waitUntil) {
       ctx.waitUntil(tickCrew(env).catch(() => console.error(JSON.stringify({ event: 'crew_tick_failed' }))));
     }

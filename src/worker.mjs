@@ -6,6 +6,7 @@ import { tickCrew } from './crew-events.mjs';
 import { allIdentityEnvironments, identityConfigurationProblems } from './identities.mjs';
 import { tickWorkFeedback } from './work-feedback.mjs';
 import { ownerRecovery } from './ownership-recovery.mjs';
+import { ownerLogs } from './owner-logs.mjs';
 import { FONTS } from './fonts.mjs';
 
 // Answers that are not a handler's own say so with no-store, like the handlers' answers do.
@@ -53,6 +54,7 @@ const routes = {
   'POST /approve': approve,
   'GET /owner-recovery': ownerRecovery,
   'POST /owner-recovery': ownerRecovery,
+  'GET /owner/logs': ownerLogs,
   'POST /token': token,
   // The pages' fonts. Each name carries its content's hash, so a browser may keep it for a year.
   ...Object.fromEntries(Object.entries(FONTS).map(([name, data]) => {

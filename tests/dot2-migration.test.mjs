@@ -24,11 +24,12 @@ test('the ordered Dot 2 and identity migrations preserve existing records and ma
     for (const path of upgrade.apply_once_in_order) old.exec(sql('../' + path));
     fresh.exec(sql('../schema.sql'));
     assert.deepEqual(shape(old), shape(fresh));
-    // Every index a fresh install has also exists after the plan; 0005 and 0006 can be applied again without error.
+    // Every index a fresh install has also exists after the plan; 0005, 0006 and 0007 can be applied again without error.
     const upgraded = indexes(old);
     assert.deepEqual(indexes(fresh).filter(name => !upgraded.includes(name)), []);
     old.exec(sql('../migrations/0005-indexes.sql'));
     old.exec(sql('../migrations/0006-bridge-posts.sql'));
+    old.exec(sql('../migrations/0007-gateway-log.sql'));
     assert.deepEqual(indexes(old), upgraded);
     for (const [table, records] of Object.entries(before)) assert.deepEqual(old.prepare('SELECT ' + Object.keys(records[0]).join(',') + ' FROM ' + table).all(), records);
     const delivery = old.prepare('SELECT * FROM deliveries').get();
