@@ -33,7 +33,7 @@ The review also says whether the sign-in started in the browser you are using. T
 
 To disconnect everything at once you can still delete the rows of the `oauth_tokens` table by hand.
 
-**The picture.** The capybara at the top of the page carries one rider for each live connection: a robot for ChatGPT, a bird for Claude and a frog for any other client, with the longest-approved in front. Each connection in the list shows the same rider. The picture seats the five newest and counts the rest as “+N”. A connection approved in the last minute drops into its seat, and the picture stays still if your system asks for reduced motion.
+**The picture.** The capybara at the top of the page carries one rider for each live connection. There are ten riders: a bird, a robot under an umbrella, a frog under a leaf, a heron, a straw-hatted pilgrim, a turtle, a cat, an owl, a rabbit and an octopus. Its profile and app choose a connection’s rider, so a profile through the same app is the same rider whenever it connects, and no two connections in the picture share one. Each connection in the list shows its rider. The first three stand along the back with the longest-approved in front, the fourth stands on the capybara’s brow, and the rest climb onto the others, so the band grows taller. The picture carries the ten newest and counts the rest as “+N”. A connection approved in the last minute drops into its place, and the picture stays still if your system asks for reduced motion. A connection is a different rider only when one approved earlier already has its rider, and it becomes that rider once the earlier one is revoked or expires.
 
 ### Logs (`/owner/logs`)
 

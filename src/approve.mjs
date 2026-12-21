@@ -5,7 +5,7 @@ import { boundedText, unb64 } from './crypto.mjs';
 import { clientProfile, noticeBlock, page, privacyNotice, profileReach, resolvedProfileLabel, signInAdmitted, signInBrowserHash, soleProfile } from './oauth.mjs';
 import { allIdentityEnvironments, approveIdentity, identityId, resolveProfile } from './identities.mjs';
 import { escapeHtml } from './html.mjs';
-import { ICONS, layout, verdict, riderIcon } from './layout.mjs';
+import { ICONS, layout, verdict, riderIcon, cast } from './layout.mjs';
 import { logEvent } from './gateway-log.mjs';
 
 const KEYS_MS = 10 * 60_000, REFETCH_MS = 60_000, SKEW_MS = 60_000;
@@ -119,32 +119,37 @@ function described(env, row) {
     app: escape(CLIENT_NAMES[appKind(env, row.redirect_uris)] ?? 'an app this bridge no longer admits'),
     approved: day(row.approved_at), until: day(row.expires_at) };
 }
-// The riders in the owner's picture, one for each listed connection, the one approved longest ago in front. The kind of
-// app chooses the rider: a robot for ChatGPT, a bird for Claude, a frog for any other. One approved within the last
-// minute drops in. Each connection's row in the list shows the same rider, placed first in the row by the stylesheet.
-const RIDER = { chatgpt: 'robot', claude: 'bird' }, FRESH_MS = 60_000;
-function rider(env, identity, kind, fresh) {
-  return { kind: RIDER[kind] ?? 'frog', title: (resolveProfile(env, identity)?.name ?? identity) + ' through ' + (CLIENT_NAMES[kind] ?? 'an app this bridge no longer admits'), fresh };
+// The riders in the owner's picture, one for each listed connection, the one approved longest ago in front. A
+// connection's profile and kind of app choose its rider (see cast), so a profile through the same app is the same
+// rider on every page and whenever it connects again, unless one longer aboard has that rider. One approved within the
+// last minute drops in. joining: a sign-in approved just now, which has no token yet and so is not among rows. Each
+// connection's row in the list shows its rider, placed first in the row by the stylesheet.
+const FRESH_MS = 60_000;
+function riders(env, rows, now, joining = null) {
+  const aboard = [...rows.slice(0, MAX_LISTED).sort((a, b) => a.approved_at - b.approved_at), ...(joining ? [joining] : [])];
+  const apps = aboard.map(row => appKind(env, row.redirect_uris)), kinds = cast(aboard.map((row, place) => row.identity_id + ' ' + apps[place]));
+  return aboard.map((row, place) => { const app = apps[place];
+    return { kind: kinds[place], grant: row.grant_id, title: (resolveProfile(env, row.identity_id)?.name ?? row.identity_id) + ' through ' + (CLIENT_NAMES[app] ?? 'an app this bridge no longer admits'),
+      fresh: row === joining || now - row.approved_at < FRESH_MS }; });
 }
-const riders = (env, rows, now) => rows.slice(0, MAX_LISTED).sort((a, b) => a.approved_at - b.approved_at)
-  .map(row => rider(env, row.identity_id, appKind(env, row.redirect_uris), now - row.approved_at < FRESH_MS));
-const connectionRow = (env, row) => { const shown = described(env, row);
+const connectionRow = (env, row, kind) => { const shown = described(env, row);
   return '<li class="row"><span>' + shown.app + '<span class="sub"><span class="nw">Approved ' + shown.approved + '</span> · <span class="nw">lasts until ' + shown.until +
-    '</span></span></span>' + riderIcon(RIDER[appKind(env, row.redirect_uris)] ?? 'frog') + '<form method="post" action="/approve">' + hidden('revoke', row.grant_id) +
+    '</span></span></span>' + riderIcon(kind) + '<form method="post" action="/approve">' + hidden('revoke', row.grant_id) +
     '<button class="btn-ghost btn-sm">Revoke…</button></form></li>'; };
-function connectionList(env, rows) {
-  const listed = rows.slice(0, MAX_LISTED);
+// aboard: the page's riders, which say which rider each listed connection is.
+function connectionList(env, rows, aboard) {
+  const listed = rows.slice(0, MAX_LISTED), kindOf = row => aboard.find(rider => rider.grant === row.grant_id).kind;
   const profiles = allIdentityEnvironments(env).map(profile => resolveProfile(env, identityId(profile))).filter(Boolean);
   const groups = profiles.map(profile => {
     const mine = listed.filter(row => row.identity_id === profile.id);
     return '<li><div class="row"><span><span class="name">' + escape(profile.name) + '</span><span class="sub">' + kindName(profile) + ' · ' +
       profileReach(profile) + '</span></span><span class="count">' + (mine.length ? mine.length + ' connected' : 'Not connected') + '</span></div>' +
-      (mine.length ? '<ul class="sublist">' + mine.map(row => connectionRow(env, row)).join('') + '</ul>' : '') + '</li>';
+      (mine.length ? '<ul class="sublist">' + mine.map(row => connectionRow(env, row, kindOf(row))).join('') + '</ul>' : '') + '</li>';
   });
   const orphans = listed.filter(row => !profiles.some(profile => profile.id === row.identity_id));
   if (orphans.length) groups.push('<li><div class="row"><span><span class="name">Profiles no longer available</span><span class="sub">' +
     orphans.map(row => described(env, row).profile).join(', ') + '</span></span><span class="count">' + orphans.length + ' connected</span></div><ul class="sublist">' +
-    orphans.map(row => connectionRow(env, row)).join('') + '</ul></li>');
+    orphans.map(row => connectionRow(env, row, kindOf(row))).join('') + '</ul></li>');
   return '<h2>Connections</h2>' + (groups.length ? '<ul class="list">' + groups.join('') + '</ul>' : '<p class="hint">No connection profiles are currently configured and enabled.</p>') +
     (rows.length ? '' : '<p class="hint">No app is connected through this bridge right now.</p>') +
     (rows.length > MAX_LISTED ? '<p class="hint">More connections exist than this page lists. The ones approved longest ago are not shown.</p>' : '');
@@ -154,14 +159,14 @@ function connectionList(env, rows) {
 // (an error keeps its own title); error: a problem with the code, shown on its field; code: what goes back in the box.
 async function home(env, now, { title = 'Approve a connection', lead = 'Enter the pairing code from the app’s window. Next you see the app and choose which connection it gets. Approve only a connection you started yourself.',
   error = '', code = '', status = 200 } = {}) {
-  const waiting = await waitingCount(env, now), rows = (await liveGrants(env, now)).results ?? [];
+  const waiting = await waitingCount(env, now), rows = (await liveGrants(env, now)).results ?? [], aboard = riders(env, rows, now);
   const body = '<h1>' + escape(title) + '</h1><p class="lede">' + lead + '</p>' +
     '<span class="pill' + (waiting ? '' : ' quiet') + '"><span class="dot"></span>' + (waiting ? waiting + ' sign-in' + (waiting === 1 ? '' : 's') + ' waiting' : 'No sign-in is waiting') + '</span>' +
     // With several profiles the notice belongs on the review, where the connection is chosen and its reach is known.
     (allIdentityEnvironments(env).length > 1 ? '' : noticeBlock(privacyNotice(env, soleProfile(env)))) + '<form method="post" action="/approve"><label>Pairing code<input name="code" class="codein" placeholder="XXXX-XXXX" autocomplete="off" spellcheck="false" maxlength="20" required' +
     (code ? ' value="' + escape(code) + '"' : ' autofocus') + (error ? ' aria-invalid="true" aria-describedby="code-error"' : '') + '></label>' +
-    (error ? '<p class="err" id="code-error">' + ICONS.warn + error + '</p>' : '') + '<div class="actions"><button>Review the sign-in</button></div></form>' + connectionList(env, rows);
-  return ownerPage(env, { title, body, status, wide: true, riders: riders(env, rows, now) });
+    (error ? '<p class="err" id="code-error">' + ICONS.warn + error + '</p>' : '') + '<div class="actions"><button>Review the sign-in</button></div></form>' + connectionList(env, rows, aboard);
+  return ownerPage(env, { title, body, status, wide: true, riders: aboard });
 }
 
 // The pairing code alone tells the owner nothing about who started the sign-in, and anyone can start one, so the
@@ -319,7 +324,7 @@ export async function approve(request, env, now) {
   // The picture shows the connections already live and the one just approved dropping in to join them. The approval
   // is already written, so a list that cannot be read only leaves the others out of the picture.
   const live = await liveGrants(env, clock()).then(listed => listed.results ?? [], () => []);
-  const riding = [...riders(env, live, Infinity), rider(env, chosen, clientProfile([row.redirect_uri], env), true)];
+  const riding = riders(env, live, Infinity, { identity_id: chosen, redirect_uris: JSON.stringify([row.redirect_uri]) });
   // In the browser that started the sign-in, this page carries on with it, so the owner never has to switch windows.
   return ownerPage(env, here
     ? { title: 'Approved', state: 'steady', riders: riding, refresh: '/authorize/continue?request=' + encodeURIComponent(row.id), refreshSeconds: 2,
