@@ -1,6 +1,8 @@
 <p align="center"><img src="docs/images/hitch-hero.gif" alt="A pixel-art capybara swims across a rainy river. A red bird, a robot with a red umbrella and a frog under a lotus leaf arrive one at a time and ride on its back." width="960"></p>
 
-# Hitch
+# Hitch MCP
+
+An unofficial MCP gateway for Capy.
 
 **MCP gives an assistant a plug. Hitch gives it a seat.**
 
@@ -21,7 +23,7 @@ You need Node.js 22.13 or newer, a Cloudflare account, a Capy API key and ChatGP
 1. **Build and check it.**
 
    ```sh
-   git clone https://github.com/withcoyote/hitch.git hitch && cd hitch
+   git clone https://github.com/withcoyote/hitch-mcp.git && cd hitch-mcp
    npm ci --ignore-scripts
    npm run verify -- --fetch
    ```

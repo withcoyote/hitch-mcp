@@ -1,4 +1,4 @@
-# Install Hitch
+# Install Hitch MCP
 
 This page takes you from a clone to an approved ChatGPT connection. After the steps it lists every setting and the optional features.
 
@@ -30,8 +30,8 @@ Every Wrangler command below is written as `npx wrangler@4.172.1 ...`.
 ## 2. Build and test
 
 ```sh
-git clone https://github.com/withcoyote/hitch.git hitch
-cd hitch
+git clone https://github.com/withcoyote/hitch-mcp.git
+cd hitch-mcp
 npm ci --ignore-scripts
 npm run verify -- --fetch
 ```

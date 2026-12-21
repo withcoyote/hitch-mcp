@@ -1,4 +1,4 @@
-# Operate Hitch
+# Operate Hitch MCP
 
 Use this page once Hitch is deployed: to see what it is doing, fix a problem, upgrade a database or roll back. To set it up, see [INSTALL.md](../INSTALL.md).
 
@@ -163,4 +163,4 @@ Not yet tried anywhere:
 - several profiles in one scheduled invocation against Cloudflare's limits;
 - the user-id lookup in INSTALL.md step 4 on a live account.
 
-When you check something new, record the exact revision, environment and scope, without private data. Releases are listed at <https://github.com/withcoyote/hitch/releases>.
+When you check something new, record the exact revision, environment and scope, without private data. Releases are listed at <https://github.com/withcoyote/hitch-mcp/releases>.

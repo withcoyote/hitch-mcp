@@ -1,4 +1,4 @@
-# Agent instructions for Hitch
+# Agent instructions for Hitch MCP
 
 Read README.md, INSTALL.md, docs/guide.md and SECURITY.md first. docs/guide.md and skills/README.md have the workflows, and docs/operations.md covers a deployed Worker. Skills do not grant access.
 

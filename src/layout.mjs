@@ -9,8 +9,8 @@ export const STYLE = "@font-face{font-family:\"Plex Sans\";font-weight:400;font-
 export const STYLE_HASH = 'Z+1E810M8AVFz5eP2YkZijarFOCHo9P5j4ApOvo3vDA=';
 // The product's name. Every page shows it in its header and in the line under the page, which also says whose it
 // is and that Capy did not make it. This is the only place in src/ that spells the name.
-const PRODUCT_NAME = 'Hitch';
-const BYLINE = PRODUCT_NAME + ' for Capy, by Coyote. Not made or endorsed by Capy.';
+const PRODUCT_NAME = 'Hitch MCP';
+const BYLINE = PRODUCT_NAME + ', an unofficial MCP gateway for Capy, by Coyote. Not made or endorsed by Capy.';
 // Pixel art. Each picture is written as rows of cells, one letter for each colour of the illustration's sixteen and a
 // dot for nothing, so a change to a picture reads in a diff. Each is turned into SVG once, when this module loads: a
 // run of one colour in a row becomes a line one cell thick. Nothing here is an image file and no page loads one.

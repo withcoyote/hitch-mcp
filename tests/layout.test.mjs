@@ -60,9 +60,9 @@ test('every human-facing page answers in the layout, under the same policy, what
 test('every page names the product once in its header and says underneath whose it is and that Capy did not make it', async () => {
   const env = environment();
   for (const html of [(await signIn(env)).html, await (await call(env, '/approve')).text(), await layout({ title: 'T', body: '', owner: true, ownerLinks: true }).text()]) {
-    const name = /<header class=top><span class=mark>(?:<svg.*?<\/svg>)?([A-Za-z]+)<\/span>/.exec(html)?.[1];
-    assert.ok(name, 'the header carries the name');
-    assert.equal(html.split('<span>' + name + ' for Capy, by Coyote. Not made or endorsed by Capy.</span></footer>').length, 2);
+    const name = /<header class=top><span class=mark>(?:<svg.*?<\/svg>)?([A-Za-z ]+)<\/span>/.exec(html)?.[1];
+    assert.equal(name, 'Hitch MCP', 'the header carries the name, which does not include Capy');
+    assert.equal(html.split('<span>' + name + ', an unofficial MCP gateway for Capy, by Coyote. Not made or endorsed by Capy.</span></footer>').length, 2);
     assert.doesNotMatch(html, /Bridge \/ Capy/);
   }
 });
@@ -89,7 +89,7 @@ test('the band is the river drawn in the page in whole cells: rain and the capyb
 
 test('the header carries the mark: whole cells on a sixteen-cell square, none drawn twice, its four corners cut', async () => {
   const html = (await signIn(environment())).html;
-  const mark = /<header class=top><span class=mark><svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">((?:<path stroke="#[0-9a-f]{6}" d="[M0-9 .h]+"\/>)+)<\/svg>[A-Za-z]+<\/span>/.exec(html)?.[1];
+  const mark = /<header class=top><span class=mark><svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">((?:<path stroke="#[0-9a-f]{6}" d="[M0-9 .h]+"\/>)+)<\/svg>[A-Za-z ]+<\/span>/.exec(html)?.[1];
   assert.ok(mark, 'the mark sits before the name');
   const cells = new Set();
   for (const run of mark.matchAll(/M(\d+) (\d+)\.5h(\d+)/g)) for (let x = Number(run[1]); x < Number(run[1]) + Number(run[3]); x++) {
