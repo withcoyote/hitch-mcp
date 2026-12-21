@@ -278,3 +278,35 @@ test('a failed spent-marker write rolls back rotation and leaves the original cr
   env.DB.raw.exec('DROP TRIGGER reject_spent_marker');
   assert.equal((await refresh(env, first.clientId, first.body.refresh_token)).status, 200);
 });
+
+// Counts each D1 round trip and records every statement run outside a read: a batch is one round trip.
+function observe(env) {
+  const seen = { trips: 0, writes: [] }, prepare = env.DB.prepare, batch = env.DB.batch;
+  const wrap = (sql, statement) => ({ ...statement, bind: (...values) => wrap(sql, statement.bind(...values)),
+    first: () => { seen.trips++; return statement.first(); }, all: () => { seen.trips++; return statement.all(); },
+    run: () => { seen.trips++; seen.writes.push(sql); return statement.run(); } });
+  env.DB.prepare = sql => wrap(sql, prepare(sql));
+  env.DB.batch = statements => { seen.trips++; seen.writes.push('batch'); return batch(statements); };
+  return seen;
+}
+
+test('an unknown authorization code or refresh token writes nothing and mints no token', async t => {
+  const env = environment(), first = await tokens(env), seen = observe(env);
+  const random = t.mock.method(globalThis.crypto, 'getRandomValues');
+  const code = await call(env, '/token', { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', code: 'never-issued',
+    code_verifier: 'v'.repeat(50), client_id: first.clientId, redirect_uri: REDIRECT }) });
+  assert.deepEqual([code.status, await code.json()], [400, { error: 'invalid_grant' }]);
+  for (const [clientId, value] of [[first.clientId, 'A'.repeat(43)], ['client_unknown', first.body.refresh_token]]) {
+    const response = await refresh(env, clientId, value);
+    assert.deepEqual([response.status, await response.json()], [400, { error: 'invalid_grant' }]);
+  }
+  assert.deepEqual(seen.writes, []);
+  assert.equal(random.mock.callCount(), 0);
+  assert.equal((await refresh(env, first.clientId, first.body.refresh_token)).status, 200);
+});
+
+test('a refresh takes one read and one transaction', async () => {
+  const env = environment(), first = await tokens(env), seen = observe(env);
+  assert.equal((await refresh(env, first.clientId, first.body.refresh_token)).status, 200);
+  assert.deepEqual([seen.trips, seen.writes], [2, ['batch']]);
+});

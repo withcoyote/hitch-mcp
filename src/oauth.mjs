@@ -271,8 +271,12 @@ export async function token(request, env, now) {
   const text = await boundedText(request, MAX_BODY);
   if (text === null) return oauthError('invalid_request', 413);
   const form = new URLSearchParams(text), clientId = form.get('client_id') ?? '';
-  const access = randomToken(32), refresh = randomToken(32), accessHash = await sha256hex(access), refreshHash = await sha256hex(refresh);
-  const tokens = json({ access_token: access, token_type: 'Bearer', expires_in: ACCESS_MS / 1000, refresh_token: refresh, scope: 'wake' }, 200, { Pragma: 'no-cache' });
+  // Tokens are minted only for a request that names a live credential.
+  const mint = async () => {
+    const access = randomToken(32), refresh = randomToken(32);
+    return { accessHash: await sha256hex(access), refreshHash: await sha256hex(refresh),
+      tokens: json({ access_token: access, token_type: 'Bearer', expires_in: ACCESS_MS / 1000, refresh_token: refresh, scope: 'wake' }, 200, { Pragma: 'no-cache' }) };
+  };
   // No sweep here: this endpoint is public, so a write on every call would let anyone add database load. Every token
   // query checks expires_at against the current time, so an expired row is never honoured, and the scheduled run
   // (tick with expireOAuth) and /register delete expired rows.
@@ -284,8 +288,9 @@ export async function token(request, env, now) {
       b64url(await sha256(form.get('code_verifier') ?? '')) === row.code_challenge && resolveProfile(env, row.identity_id) &&
       allowedRedirect(row.redirect_uri, env);
     const spend = env.DB.prepare('DELETE FROM oauth_requests WHERE code_hash = ?').bind(codeHash);
-    // A code presented with the wrong details is spent as well, so it cannot be tried again.
-    if (!valid) { await spend.run(); return oauthError('invalid_grant'); }
+    // A code presented with the wrong details is spent as well, so it cannot be tried again. An unknown code has nothing to spend.
+    if (!valid) { if (row) await spend.run(); return oauthError('invalid_grant'); }
+    const { accessHash, refreshHash, tokens } = await mint();
     const fromCode = TOKEN_COLUMNS + 'SELECT ?, ?, client_id, id, ?, ? FROM oauth_requests WHERE code_hash = ? AND approved = 1 AND expires_at > ? ' +
       'AND EXISTS (SELECT 1 FROM oauth_grant_identities gi WHERE gi.grant_id = oauth_requests.id AND gi.identity_id = ?)';
     const at = clock();
@@ -301,18 +306,22 @@ export async function token(request, env, now) {
     const oldHash = await sha256hex(form.get('refresh_token') ?? '');
     // A client whose app or address is not admitted right now gets no new tokens. Its refresh token is left
     // as it is, neither spent nor revoked: switching a client off is a pause, and revoking a grant is separate.
-    const registered = await env.DB.prepare('SELECT redirect_uris FROM oauth_clients WHERE id = ?').bind(clientId).first();
+    // One read finds the client, the live refresh token and any spent marker. A token is spent and marked in one
+    // transaction, so a credential that is in neither place was never issued to this client and needs no write batch.
+    const at = clock();
+    const registered = await env.DB.prepare("SELECT c.redirect_uris, t.hash AS live, gi.identity_id, " +
+      'EXISTS (SELECT 1 FROM oauth_spent_refresh s WHERE s.hash = ? AND s.client_id = c.id) AS spent FROM oauth_clients c ' +
+      "LEFT JOIN oauth_tokens t ON t.hash = ? AND t.kind = 'refresh' AND t.client_id = c.id AND t.expires_at > ? " +
+      'LEFT JOIN oauth_grant_identities gi ON gi.grant_id = t.grant_id WHERE c.id = ?').bind(oldHash, oldHash, at, clientId).first();
     let admitted = null;
     try { admitted = registered && clientProfile(JSON.parse(registered.redirect_uris), env); } catch { admitted = null; }
-    if (!admitted) return oauthError('invalid_grant');
-    const approved = await env.DB.prepare("SELECT gi.identity_id FROM oauth_tokens t JOIN oauth_grant_identities gi ON gi.grant_id = t.grant_id " +
-      "WHERE t.hash = ? AND t.kind = 'refresh' AND t.client_id = ? AND t.expires_at > ?").bind(oldHash, clientId, clock()).first();
-    const identity = approved && resolveProfile(env, approved.identity_id) ? approved.identity_id : '';
+    if (!admitted || (!registered.live && !registered.spent)) return oauthError('invalid_grant');
+    const identity = registered.identity_id && resolveProfile(env, registered.identity_id) ? registered.identity_id : '';
+    const { accessHash, refreshHash, tokens } = await mint();
     const liveRefresh = "hash = ? AND kind = 'refresh' AND client_id = ? AND expires_at > ? " +
       'AND EXISTS (SELECT 1 FROM oauth_grant_identities gi WHERE gi.grant_id = oauth_tokens.grant_id AND gi.identity_id = ?)';
     const fromRefresh = TOKEN_COLUMNS + 'SELECT ?, ?, client_id, grant_id, ?, ? FROM oauth_tokens WHERE ' + liveRefresh;
     const won = 'EXISTS (SELECT 1 FROM oauth_tokens WHERE hash = ?)';
-    const at = clock();
     const [, , written] = await env.DB.batch([
       env.DB.prepare('DELETE FROM oauth_spent_refresh WHERE expires_at <= ?').bind(at),
       // This check belongs inside the transaction: a separate preflight misses a replay that lost a race.
