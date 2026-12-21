@@ -153,14 +153,19 @@ async function check(env, row, subs, now, held) {
 export async function scanIssues(env, subs, now, held) {
   if (!identityEnabled(env)) throw new CapyError('identity_disabled');
   await discover(env, now, held);
-  const project = projectScope(env, 'project');
+  const identity = identityId(env), project = projectScope(env, 'project');
   const settled = 'seen_updated_at IS updated_at AND assigned = seen_assigned AND mentioned = seen_mentioned';
   const due = (await env.DB.prepare('SELECT * FROM issues WHERE identity_id = ? AND ' + project.sql + ' AND (NOT (' + settled + ') OR (closed = 0 AND checked_at <= ?)) ORDER BY (' + settled + '), checked_at LIMIT ?')
-    .bind(identityId(env), ...project.values, now - RECHECK_MS, READS).all()).results;
+    .bind(identity, ...project.values, now - RECHECK_MS, READS).all()).results;
   let checked = 0, woke = 0;
   for (const row of due) {
     if (Date.now() >= held.deadline) break;
-    woke += await check(env, row, subs, now, held);
+    await env.DB.prepare('UPDATE issues SET checked_at = ? WHERE identity_id = ? AND id = ? AND ' + HELD).bind(now, identity, row.id, held.lease, identity).run();
+    try { woke += await check(env, row, subs, now, held); }
+    catch (e) {
+      if (e instanceof CapyError && e.reason === 'scan_out_of_time') break;
+      throw e;
+    }
     checked++;
   }
   return { checked, woke, complete: checked === due.length };

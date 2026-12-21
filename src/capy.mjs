@@ -16,14 +16,17 @@ export async function capy(env, path, query = {}, deadline = Infinity) {
   if (left <= 0) throw new CapyError('scan_out_of_time');
   const url = new URL(BASE + path);
   for (const [key, value] of Object.entries(query)) if (value != null) url.searchParams.set(key, value);
-  let response;
+  const signal = AbortSignal.timeout(Math.min(TIMEOUT_MS, left));
+  const timeout = () => new CapyError((signal.aborted ? left <= TIMEOUT_MS : Date.now() >= deadline) ? 'scan_out_of_time' : 'capy_unreachable');
+  let response, text;
   try {
-    response = await fetch(url, { headers: { Authorization: 'Bearer ' + env.CAPY_API_KEY, Accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(Math.min(TIMEOUT_MS, left)) });
-  } catch { throw new CapyError('capy_unreachable'); }
+    response = await fetch(url, { headers: { Authorization: 'Bearer ' + env.CAPY_API_KEY, Accept: 'application/json' }, redirect: 'manual', signal });
+  } catch { throw timeout(); }
   if (response.status !== 200) {
     await response.body?.cancel();
     throw new CapyError(REASONS[response.status] ?? (response.status >= 500 ? 'capy_unavailable' : 'capy_refused'), response.status, Number(response.headers.get('Retry-After')) || null);
   }
-  const text = await boundedText(response, MAX_BYTES);
+  try { text = await boundedText(response, MAX_BYTES); }
+  catch { throw timeout(); }
   try { return JSON.parse(text ?? ''); } catch { throw new CapyError(text === null ? 'capy_response_too_large' : 'capy_response_unreadable'); }
 }

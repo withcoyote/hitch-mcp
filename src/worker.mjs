@@ -56,6 +56,7 @@ const routes = {
   'GET /owner-recovery': ownerRecovery,
   'POST /owner-recovery': ownerRecovery,
   'GET /owner/logs': ownerLogs,
+  'POST /owner/logs': ownerLogs,
   'POST /token': token,
   // The pages' fonts. Each name carries its content's hash, so a browser may keep it for a year.
   ...Object.fromEntries(Object.entries(FONTS).map(([name, data]) => {

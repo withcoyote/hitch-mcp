@@ -188,7 +188,9 @@ const stateValue = async (env, key) => (await env.DB.prepare('SELECT value FROM 
 // Whether the bridge is doing its job, as fixed labels: what GET /health answers and what bridge_status shows.
 //   subscription_lapsed  a task subscribed to an event, never unsubscribed, and its subscription ran out unrenewed
 //   schedule_stopped     the scheduled run has not happened for five minutes
-//   scan_stale, or the last scan's own label (capy_unauthorized, ...)  no scan of Capy has succeeded for ten minutes
+//   scan_stalled         an incomplete or budget-limited scan has made no progress for ten minutes; a backlog that
+//                        is still advancing stays healthy and shows its backlog in last_scan
+//   scan_stale, or the last scan's own label (capy_unauthorized, ...)  an error or no scan of Capy has succeeded for ten minutes
 //   deliveries_failing   the latest wake was not accepted, or one is on its third attempt or later
 //   watch_unreadable     a watched thread has gone or cannot be read
 // It reads only this bridge's own records, so it can say nothing when the Worker itself does not run: that is
@@ -213,7 +215,7 @@ async function eventSnapshot(env, now, details) {
   const queries = [
     env.DB.prepare('SELECT name, min(created_at) AS since FROM subscriptions sub WHERE identity_id = ? AND ' + AVAILABLE_SUB + ' GROUP BY name')
       .bind(identity, now, now),
-    env.DB.prepare("SELECT key, value FROM state WHERE identity_id = ? AND key IN ('last_tick', 'last_scan', 'last_ok_scan')").bind(identity),
+    env.DB.prepare("SELECT key, value FROM state WHERE identity_id = ? AND key IN ('last_tick', 'last_scan', 'last_ok_scan', 'last_progress_scan')").bind(identity),
     env.DB.prepare(`SELECT 1 FROM subscriptions sub WHERE sub.identity_id = ? AND NOT (${AVAILABLE_SUB})
       UNION ALL SELECT 1 FROM state s WHERE s.identity_id = ? AND
       ((s.key GLOB ? AND NOT EXISTS (SELECT 1 FROM subscriptions sub WHERE sub.identity_id = s.identity_id
@@ -246,10 +248,14 @@ async function eventSnapshot(env, now, details) {
   const problems = [];
   if (missing.length) problems.push('subscription_lapsed');
   const stopped = (live.length || missing.length) && !(Date.parse(state.last_tick) > now - STALE_MS);
-  const stale = !stopped && live.length && Math.max(Number(state.last_ok_scan ?? 0), ...live.map(sub => sub.since)) <= now - FAILING_MS;
+  const fresh = Math.max(Number(state.last_ok_scan ?? 0), Number(state.last_progress_scan ?? 0), ...live.map(sub => sub.since));
+  const stale = !stopped && live.length && fresh <= now - FAILING_MS;
   const scan = details || stale ? JSON.parse(state.last_scan ?? 'null') : null;
   if (stopped) problems.push('schedule_stopped');
-  else if (stale) problems.push(scan?.result && scan.result !== 'ok' ? scan.result : 'scan_stale');
+  else if (stale) {
+    const budgetLimited = scan?.result === 'scan_incomplete' || scan?.result === 'scan_out_of_time';
+    problems.push(budgetLimited ? 'scan_stalled' : scan?.result && scan.result !== 'ok' ? scan.result : 'scan_stale');
+  }
   if (retrying.length || (last && last.state !== 'delivered')) problems.push('deliveries_failing');
   if (watches?.unreadable) problems.push('watch_unreadable');
   const health = { status: problems.length ? 'degraded' : 'ok', problems };
@@ -264,6 +270,18 @@ async function eventSnapshot(env, now, details) {
     deliveries_last_day: Object.fromEntries(sent.map(row => [row.state, row.n])),
     last_tick: state.last_tick ?? null,
   };
+}
+
+// The work left after a pass: issues not yet settled, and watched threads whose first catch-up has not finished.
+// A backlog that is still shrinking or advancing is shown here rather than being treated as a failed scan.
+async function backlogCounts(env, subs) {
+  const identity = identityId(env), project = projectScope(env, 'project');
+  const [issues, threads] = (await env.DB.batch([
+    env.DB.prepare('SELECT count(*) AS n FROM issues WHERE identity_id = ? AND ' + project.sql +
+      ' AND NOT (seen_updated_at IS updated_at AND assigned = seen_assigned AND mentioned = seen_mentioned)').bind(identity, ...project.values),
+    env.DB.prepare('SELECT count(*) AS n FROM watches WHERE identity_id = ? AND ' + project.sql + ' AND baselined = 0').bind(identity, ...project.values),
+  ])).map(rows => rows.results[0]?.n ?? 0);
+  return { issues: subs(ISSUE_EVENT).length ? issues : 0, threads: subs(THREAD_EVENT).length ? threads : 0 };
 }
 
 // Looks for Capy activity, for as long as a task is subscribed, and only for the events subscribed to.
@@ -282,24 +300,40 @@ async function scan(env, now) {
     .bind(identity, lease, now).run();
   if (!won.meta.changes) return;
   // A scan counts as ok only once everything subscribed to has been looked at; one that stops for a reason
-  // nobody expected is recorded as failed.
-  const outcome = { at: new Date(now).toISOString(), result: 'scan_failed', checked: 0, woke: 0 };
-  let pause = 0;
+  // nobody expected is recorded as failed. last_scan keeps its result labels and adds stop (complete, budget,
+  // cursor_cycle or error), pages (thread pages read), backlog (issues not settled and threads still starting),
+  // progressed, and last_progress_at, so a budget-limited catch-up is distinct from a stall or a Capy error.
+  const priorProgress = Number(await stateValue(env, 'last_progress_scan')) || 0;
+  const outcome = { at: new Date(now).toISOString(), result: 'scan_failed', checked: 0, woke: 0, pages: 0, stop: 'error', progressed: false };
+  let pause = 0, blocked = false;
   try {
-    const held = { lease, deadline: Date.now() + SCAN_MS };
-    let complete = true;
-    for (const [name, look] of [[ISSUE_EVENT, scanIssues], [THREAD_EVENT, scanThreads]]) {
-      if (!subs(name).length) continue;
-      const found = await look(env, subs(name), now, held);
+    const start = Date.now(), kinds = [[ISSUE_EVENT, scanIssues], [THREAD_EVENT, scanThreads]].filter(([name]) => subs(name).length);
+    let stop;
+    for (const [i, [name, look]] of kinds.entries()) {
+      const deadline = start + SCAN_MS * (i + 1) / kinds.length;
+      let found;
+      try { found = await look(env, subs(name), now, { lease, deadline }); }
+      catch (e) {
+        if (!(e instanceof CapyError) || e.reason !== 'scan_out_of_time') throw e;
+        stop = 'budget'; blocked = true; continue;
+      }
       outcome.checked += found.checked;
       outcome.woke += found.woke;
-      complete = complete && found.complete !== false;
+      outcome.pages += found.pages ?? 0;
+      const advanced = found.advanced ?? found.checked > 0;
+      outcome.progressed ||= advanced || found.woke > 0;
+      if (!found.complete) {
+        stop = found.stop ?? 'budget';
+        blocked ||= !advanced || stop === 'cursor_cycle';
+      }
     }
-    outcome.result = complete ? 'ok' : 'scan_incomplete';
-  }
-  catch (e) {
+    outcome.stop = stop ?? 'complete';
+    outcome.progressed ||= !stop;
+    outcome.result = !stop ? 'ok' : stop === 'budget' && !outcome.progressed ? 'scan_out_of_time' : 'scan_incomplete';
+  } catch (e) {
     if (!(e instanceof CapyError)) throw e;
     outcome.result = e.reason;
+    if (e.reason === 'scan_incomplete') outcome.stop = 'cursor_cycle';
     // Back off when Capy says to, and when the key is refused, rather than asking again every minute.
     if (e.status === 429) pause = now + Math.min(Math.max((e.retryAfter ?? 0) * 1000, MINUTE), 15 * MINUTE);
     if (e.status === 401 || e.status === 403) pause = now + 10 * MINUTE;
@@ -307,14 +341,23 @@ async function scan(env, now) {
       detail: 'event scan' + (e.status ? ' · HTTP ' + e.status : '') + (pause ? ' · paused until ' + new Date(pause).toISOString().slice(11, 16) + ' UTC' : '') });
   } finally {
     const record = (key, value) => env.DB.prepare('INSERT INTO state (identity_id, key, value) SELECT ?, ?, ? WHERE ' + HELD + ' ON CONFLICT(identity_id, key) DO UPDATE SET value = excluded.value').bind(identity, key, String(value), lease, identity);
+    try { outcome.backlog = await backlogCounts(env, subs); } catch {}
+    const progress = !blocked && outcome.stop !== 'error' && outcome.progressed;
+    if (blocked) outcome.blocked = true;
+    const progressAt = progress ? now : priorProgress;
+    outcome.last_progress_at = progressAt ? new Date(progressAt).toISOString() : null;
     await env.DB.batch([record('last_scan', JSON.stringify(outcome)), record('capy_pause_until', pause), ...(outcome.result === 'ok' ? [record('last_ok_scan', now)] : []),
+      ...(progress ? [record('last_progress_scan', now)] : []),
       env.DB.prepare("UPDATE state SET value = '0' WHERE identity_id = ? AND key = 'scan_lease' AND value = ?").bind(identity, lease)]);
   }
   console.log(JSON.stringify({ event: 'scan', identity, ...outcome }));
   // A clean scan that found nothing is the usual minute, so the owner's log keeps scans that woke something or went wrong.
-  if (outcome.result !== 'ok' || outcome.woke) await logEvent(env, { kind: 'scan', at: now,
-    status: outcome.result === 'ok' ? 'ok' : outcome.result === 'scan_incomplete' ? 'incomplete' : 'failed',
-    reason: outcome.result, detail: outcome.checked + ' checked · ' + outcome.woke + ' woke' });
+  const { stop, backlog, checked, woke, pages } = outcome;
+  const status = stop === 'error' ? 'failed' : blocked || !outcome.progressed ? 'stalled'
+    : stop === 'complete' && !backlog?.issues && !backlog?.threads ? 'ok' : 'catching up';
+  if (status !== 'ok' || woke) await logEvent(env, { kind: 'scan', at: now, status,
+    reason: status === 'failed' ? outcome.result : status === 'stalled' ? stop : null,
+    detail: (pages ? pages + ' pages · ' : '') + checked + ' checked · ' + woke + ' woke' });
 }
 
 // One scheduled run: clear what has expired, look for news, send what is due.

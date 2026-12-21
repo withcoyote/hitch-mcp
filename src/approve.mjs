@@ -3,7 +3,7 @@
 // application, unexpired, and for the owner's email. Without the three Access bindings it refuses everyone.
 import { boundedText, unb64 } from './crypto.mjs';
 import { clientProfile, noticeBlock, page, privacyNotice, profileReach, resolvedProfileLabel, signInAdmitted, signInBrowserHash, soleProfile } from './oauth.mjs';
-import { allIdentityEnvironments, approveIdentity, identityId, resolveProfile } from './identities.mjs';
+import { allIdentityEnvironments, approveIdentity, identityId, profileKeyStatus, resolveProfile } from './identities.mjs';
 import { escapeHtml } from './html.mjs';
 import { ICONS, layout, verdict, riderIcon, cast } from './layout.mjs';
 import { logEvent } from './gateway-log.mjs';
@@ -50,7 +50,7 @@ async function accessKey(env, kid, now) {
   return fresh(held) ? held.keys.get(kid) : undefined;
 }
 
-async function ownerExpiry(request, env, now) {
+export async function ownerExpiry(request, env, now) {
   if (!env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD || !env.OWNER_EMAIL) return null;
   const token = request.headers.get('Cf-Access-Jwt-Assertion') ?? '', parts = token.split('.');
   if (token.length > 8192 || parts.length !== 3) return null;
@@ -79,7 +79,7 @@ const shownCode = code => code.slice(0, 4) + '-' + code.slice(4);
 // Every owner page. Its forms post back here, and under no-referrer a browser would name its Origin as the word
 // null, which the check below refuses; same-origin makes the browser name this site and still tells no other site anything.
 function ownerPage(env, options) {
-  const response = layout({ owner: true, ownerLinks: env.OWNERSHIP_ENABLED === 'true' ? 'recovery' : true, ...options });
+  const response = layout({ owner: true, ownerLinks: env.OWNERSHIP_ENABLED === 'true' ? 'recovery' : true, section: 'connections', ...options });
   response.headers.set('Referrer-Policy', 'same-origin');
   return response;
 }
@@ -155,6 +155,16 @@ function connectionList(env, rows, aboard) {
     (rows.length > MAX_LISTED ? '<p class="hint">More connections exist than this page lists. The ones approved longest ago are not shown.</p>' : '');
 }
 
+function keySetup(env) {
+  const profiles = profileKeyStatus(env);
+  if (!profiles.length) return '';
+  return '<section id="key-setup"><h2>Key setup</h2><ul class="list">' +
+    profiles.map(({ name, binding, configured }) => '<li><div class="row"><span class="name">' + escape(name) +
+      '</span>' + (configured ? '<span class="tag t-good">Configured</span>' : '<span class="tag t-bad">Missing key</span>') +
+      '</div><code class="sub">' + escape(binding) + '</code></li>').join('') +
+    '</ul><p class="hint">In Cloudflare, open this Worker → Settings → Variables and Secrets. Add or edit a Secret with the name shown above, then deploy. Configured means present, not verified by Capy.</p></section>';
+}
+
 // The owner's page: the pairing code box, then every profile and its connections. title and lead say what happened
 // (an error keeps its own title); error: a problem with the code, shown on its field; code: what goes back in the box.
 async function home(env, now, { title = 'Approve a connection', lead = 'Enter the pairing code from the app’s window. Next you see the app and choose which connection it gets. Approve only a connection you started yourself.',
@@ -166,7 +176,7 @@ async function home(env, now, { title = 'Approve a connection', lead = 'Enter th
     (allIdentityEnvironments(env).length > 1 ? '' : noticeBlock(privacyNotice(env, soleProfile(env)))) + '<form method="post" action="/approve"><label>Pairing code<input name="code" class="codein" placeholder="XXXX-XXXX" autocomplete="off" spellcheck="false" maxlength="20" required' +
     (code ? ' value="' + escape(code) + '"' : ' autofocus') + (error ? ' aria-invalid="true" aria-describedby="code-error"' : '') + '></label>' +
     (error ? '<p class="err" id="code-error">' + ICONS.warn + error + '</p>' : '') + '<div class="actions"><button>Review the sign-in</button></div></form>' + connectionList(env, rows, aboard);
-  return ownerPage(env, { title, body, status, wide: true, riders: aboard });
+  return ownerPage(env, { title, body: body + keySetup(env), status, wide: true, riders: aboard });
 }
 
 // The pairing code alone tells the owner nothing about who started the sign-in, and anyone can start one, so the

@@ -47,7 +47,7 @@ const unavailable = () => refuse('Recovery unavailable', 'The selected work or d
 // Owner pages in the shared layout: a finished change draws the steady trace, a refusal the flat one.
 const DONE = new Set(['Ownership recovered', 'Decision recorded']);
 function response(title, lines, status = 200) {
-  const result = page(title, lines, null, status, { owner: status !== 403, ownerLinks: 'recovery', wide: true,
+  const result = page(title, lines, null, status, { owner: status !== 403, ownerLinks: 'recovery', section: 'recovery', wide: true,
     state: DONE.has(title) ? 'steady' : status >= 400 ? 'flat' : 'quiet' });
   result.headers.set('Referrer-Policy', 'same-origin');
   return result;
