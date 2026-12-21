@@ -42,3 +42,16 @@ test('each font the stylesheet names is served from its own address, kept for a 
   }
   assert.equal((await call(environment(), '/assets/fonts/other.woff2')).status, 404);
 });
+
+test('every human-facing page answers in the layout, under the same policy, whatever route and outcome', async () => {
+  const env = environment();
+  for (const [path, status] of [['/approve', 403], ['/owner-recovery', 403], ['/authorize/continue?request=none', 200],
+    ['/authorize?response_type=code&client_id=nope&redirect_uri=x', 200]]) {
+    const response = await call(env, path);
+    assert.equal(response.status, status, path);
+    assert.equal(response.headers.get('Content-Security-Policy'), CONTENT_SECURITY_POLICY, path);
+    const html = await response.text();
+    assert.ok(html.includes('<style>' + STYLE + '</style>'), path);
+    assert.match(html, /<div class="trace" data-s=flat>/, path + ' shows a stopped trace');
+  }
+});

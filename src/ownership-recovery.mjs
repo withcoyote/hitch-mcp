@@ -43,8 +43,11 @@ class Refused extends Error {
 }
 const refuse = (title, detail, status) => { throw new Refused(title, detail, status); };
 const unavailable = () => refuse('Recovery unavailable', 'The selected work or destination is unavailable. Refresh the owner view before trying again.');
+// Owner pages in the shared layout: a finished change draws the steady trace, a refusal the flat one.
+const DONE = new Set(['Ownership recovered', 'Decision recorded']);
 function response(title, lines, status = 200) {
-  const result = page(title, lines, null, status);
+  const result = page(title, lines, null, status, { owner: status !== 403, ownerLinks: 'recovery', wide: true,
+    state: DONE.has(title) ? 'steady' : status >= 400 ? 'flat' : 'quiet' });
   result.headers.set('Referrer-Policy', 'same-origin');
   return result;
 }
@@ -68,12 +71,12 @@ function input(fields, post = false) {
     refuse('Preview required', 'Review the source and destination, then use the confirmation button on that preview.', 400);
   return { resource_kind: kind, resource_id: id, expected_epoch: epoch, target_worker_id: worker };
 }
-const form = () => '<form method="get" action="' + PATH + '">' +
+const form = () => '<form method="get" action="' + PATH + '"><div class="grid">' +
   '<label>Work type <select name="resource_kind"><option value="thread">Thread</option><option value="issue">Issue</option></select></label> ' +
   '<label>Thread ID or issue ID/code <input name="resource_id" maxlength="191" required></label> ' +
   '<label>Current ownership epoch <input name="expected_epoch" inputmode="numeric" pattern="[1-9][0-9]*" required></label> ' +
-  '<label>Destination worker ID <input name="target_worker_id" maxlength="28" required></label> ' +
-  '<button>Preview recovery</button></form>';
+  '<label>Destination worker ID <input name="target_worker_id" maxlength="28" required></label></div>' +
+  '<div class="actions"><button>Preview recovery</button></div></form>';
 const audience = (request, namespace) => 'owner-recovery-preview:v1:' + new URL(request.url).origin + ':' + namespace;
 const ownerBinding = env => sha256hex(canonical([env.ACCESS_TEAM_DOMAIN, env.ACCESS_AUD, String(env.OWNER_EMAIL ?? '').toLowerCase()]));
 
@@ -120,8 +123,8 @@ async function preview(request, env, requested) {
       ', worker ' + escape(target.worker_id) + '. Its current project access has been checked.',
     'This changes the recorded owner to that exact worker and advances the epoch. It cancels old handoff offers only if the recovery succeeds. It does not move files, start a model, finish a task, or cancel a write.',
     'The preview expires within five minutes. Any ownership change or unresolved write requires a new review.',
-    '<form method="post" action="' + PATH + '">' + fields + '<label><input type="checkbox" name="confirm" value="yes" required> ' +
-      'Recover this work to the destination shown above.</label> <button>Recover ownership</button></form>',
+    '<form method="post" action="' + PATH + '">' + fields + '<label class="check"><input type="checkbox" name="confirm" value="yes" required> ' +
+      'Recover this work to the destination shown above.</label><div class="actions"><button>Recover ownership</button></div></form>',
   ]);
 }
 
@@ -226,7 +229,7 @@ const choice = (kind, row) => '<form method="get" action="' + PATH + '"><input t
   '<option value="" selected disabled>Choose</option><option value="applied">' + (kind === 'operation' ? 'It reached Capy' : 'It was created') +
   '</option><option value="not_applied">' + (kind === 'operation' ? 'It did not reach Capy' : 'Nothing was created') + '</option></select></label> ' +
   (kind === 'creation' ? '<label>ID of the created item, if any <input name="created_id" maxlength="191"></label> ' : '') +
-  '<button>Review decision</button></form>';
+  '<button class="btn-ghost btn-sm">Review decision</button></form>';
 
 async function unresolvedList(env) {
   const namespace = configuration(env), ready = Date.now() - MIN_AGE;
@@ -257,8 +260,8 @@ async function resolvePreview(request, env, requested) {
       : 'Record that nothing was created, and allow new work in this project again. If an item was created after all, it has no owner here and any worker may claim it.';
   return response('Review this decision', [describeRow(requested.kind, row), effect,
     'This is recorded as your decision, not as proof from Capy. Nothing is retried, repeated or cancelled. The preview expires within five minutes.',
-    '<form method="post" action="' + PATH + '">' + fields + '<label><input type="checkbox" name="confirm" value="yes" required> ' +
-      'Record this decision.</label> <button>Record decision</button></form>']);
+    '<form method="post" action="' + PATH + '">' + fields + '<label class="check"><input type="checkbox" name="confirm" value="yes" required> ' +
+      'Record this decision.</label><div class="actions"><button>Record decision</button></div></form>']);
 }
 
 async function resolveCommit(request, env, fields, requested) {
@@ -302,7 +305,7 @@ export async function ownerRecovery(request, env) {
       return fields.size ? await preview(request, env, input(fields)) : response('Recover a paused owner', [
         'Use this only when the recorded worker or its connection is expired or revoked. A live owner should use the ordinary handoff.',
         'Read the current ownership epoch and enroll the intended destination worker first. The next page shows the exact change before you approve it.', form(),
-        '<strong>Unresolved writes</strong>', ...await unresolvedList(env)]);
+        '<h2>Unresolved writes</h2>', ...await unresolvedList(env)]);
     }
     if (request.method !== 'POST') return response('Method not allowed', ['Use the owner recovery form.'], 405);
     if (request.headers.get('Origin') !== new URL(request.url).origin) return response('Not available', ['Submit this bridge’s own recovery form.'], 403);
