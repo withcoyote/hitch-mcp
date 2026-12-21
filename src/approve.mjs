@@ -2,7 +2,7 @@
 // a request is the owner's only if it carries a token signed by the account's Access keys, issued for this
 // application, unexpired, and for the owner's email. Without the three Access bindings it refuses everyone.
 import { boundedText, unb64 } from './crypto.mjs';
-import { clientProfile, page, privacyNotice, profileLabel, resolvedProfileLabel, signInAdmitted } from './oauth.mjs';
+import { clientProfile, page, privacyNotice, profileLabel, resolvedProfileLabel, signInAdmitted, soleProfile } from './oauth.mjs';
 import { allIdentityEnvironments, approveIdentity, identityId, resolveProfile } from './identities.mjs';
 import { escapeHtml } from './html.mjs';
 
@@ -93,7 +93,7 @@ function approvalForm(env) {
 // browser name this site when the form goes back to it, and still tells no other site anything.
 // after: lines shown below the approval form, such as the owner's list of connections.
 function form(env, title, lines, status = 200, after = []) {
-  const response = page(title, [...lines, privacyNotice(env), approvalForm(env), ...after], null, status);
+  const response = page(title, [...lines, privacyNotice(env, soleProfile(env)), approvalForm(env), ...after], null, status);
   response.headers.set('Referrer-Policy', 'same-origin');
   return response;
 }
@@ -135,7 +135,7 @@ async function review(env, row, code, id, profile, now, fromRequest) {
       'Approving gives this sign-in <strong>' + escape(profile.name) + '</strong>. Approve it only if you mean to.'] : []),
     others ? '<strong>' + others + ' other sign-in' + (others === 1 ? ' is' : 's are') + ' also waiting.</strong> If you started only one, someone else started the others.'
       : 'No other sign-in is waiting.',
-    privacyNotice(env, profiles.length > 1 ? profile : null),
+    privacyNotice(env, profiles.length > 1 ? profile : soleProfile(env)),
     '<form method="post" action="/approve">' + hidden('code', code) + hidden('identity_id', id) + hidden('confirm', row.id) +
       '<button>Approve this sign-in</button></form> <a href="/approve">Cancel</a>',
     // Changing the profile shows this page again for the new one; it never approves by itself.

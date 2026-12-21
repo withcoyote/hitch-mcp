@@ -24,6 +24,15 @@ test('the sign-in page shows the notice and the operator\'s link above the pairi
   assert.equal(env.DB.raw.prepare('SELECT count(*) AS n FROM oauth_tokens').get().n, 0);
 });
 
+test('with one configured profile limited to some projects the sign-in page states that profile\'s reach', async () => {
+  const env = { ...environment(), WILLOW_KEY: 'capy_willow_test', BRIDGE_IDENTITIES_JSON: JSON.stringify({ willow: { name: 'Willow',
+    credential_binding: 'WILLOW_KEY', actor_id: 'user_willow', target: 'kiwi', project_ids: ['project_harbor'], enabled: true } }) };
+  const s = await signIn(env);
+  assert.ok(s.html.includes('Approving lets that app read and change Capy data as <strong>Willow</strong>, in 1 approved projects.'));
+  assert.equal(s.html.includes('every project that key can reach'), false);
+  assert.equal(s.html.includes('You asked to connect as'), false);
+});
+
 test('with nothing configured the page says no notice was published rather than staying silent', async () => {
   const s = await signIn(environment());
   assert.ok(s.html.includes(NONE));

@@ -360,6 +360,16 @@ test('a single-profile install shows no requested connection, warning or second 
   assert.match(html, /in every project that key can reach/, 'the single-profile notice is unchanged');
 });
 
+test('with one configured profile limited to some projects the owner\'s form and review state that profile\'s reach', async t => {
+  const env = { ...bridge(t), WILLOW_KEY: 'capy_willow_test', BRIDGE_IDENTITIES_JSON: JSON.stringify({ willow: { name: 'Willow',
+    credential_binding: 'WILLOW_KEY', actor_id: 'user_willow', target: 'kiwi', project_ids: ['project_harbor'], enabled: true } }) };
+  const s = await signIn(env);
+  for (const html of [await (await open(env, await token())).text(), await (await submit(env, await token(), s.pairing)).text()]) {
+    assert.match(html, /Approving lets that app read and change Capy data as <strong>Willow<\/strong>, in 1 approved projects\./);
+    assert.doesNotMatch(html, /every project that key can reach/);
+  }
+});
+
 test('with several profiles and the default choice, a wrong or expired code says that no connection is waiting', async t => {
   const env = identities(bridge(t)), s = await signIn(env, undefined, undefined, undefined, 'kiwi');
   for (const code of ['WRONG234', '']) {

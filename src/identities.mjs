@@ -19,9 +19,16 @@ export const actorMatches = (kind, id, actor) => typeof id === 'string' && id.le
 const TARGET = /^[a-z][a-z0-9_-]{0,31}$/;
 export const validTarget = value => typeof value === 'string' && TARGET.test(value);
 const displayName = target => validTarget(target) ? target[0].toUpperCase() + target.slice(1) : 'Agent';
-const RESERVED_BINDINGS = new Set(['DB', 'TARGET', 'ACTOR_ID', 'ACTOR_KIND', 'IDENTITY_ID', 'BRIDGE_IDENTITIES_JSON', 'CAPY_PROJECT_IDS',
+// Every other setting the Worker reads. A profile's key is read from its binding and the binding is removed from every
+// resolved environment, so naming one of these would both use its value as a Capy key and switch the setting off.
+// CAPY_API_KEY stays open: it is the legacy profile's own binding.
+const RESERVED_BINDINGS = new Set(['DB', 'CAPY_THREAD_CHOICE_ENABLED', 'TARGET', 'ACTOR_ID', 'ACTOR_KIND', 'IDENTITY_ID', 'BRIDGE_IDENTITIES_JSON', 'CAPY_PROJECT_IDS',
   'OWNERSHIP_IDENTITY_ID', 'OWNERSHIP_NAMESPACE', 'CAPY_USAGE_SCOPE_JSON', 'SUBSCRIPTION_ENCRYPTION_KEY',
-  'ACCESS_TEAM_DOMAIN', 'ACCESS_AUD', 'OWNER_EMAIL', 'CALLBACK_HOSTS', 'WORKSPACE_AGENT_TOKEN']);
+  'ACCESS_TEAM_DOMAIN', 'ACCESS_AUD', 'OWNER_EMAIL', 'CALLBACK_HOSTS', 'WORKSPACE_AGENT_TOKEN',
+  'BRIDGE_PROFILE_ENABLED', 'BRIDGE_PROFILE_NAME', 'BRIDGE_PROFILE_NAMESPACE', 'BRIDGE_PROFILE_NICKNAME', 'CAPY_EXECUTION_TARGETS_ENABLED',
+  'CAPY_OPTIONAL_WRITES', 'CAPY_USAGE_ENABLED', 'CONTINUITY_ENABLED', 'CONTINUITY_V2_WRITES_ENABLED', 'CREW_CONNECTION_DELEGATION_ENABLED',
+  'CREW_RENEW_ON_SUBSCRIBE', 'DOT_ROUTING_ENABLED', 'OAUTH_CLIENTS', 'OAUTH_REDIRECT_URIS', 'OPERATOR_CONTACT', 'OWNERSHIP_ENABLED',
+  'PRIVACY_NOTICE_URL', 'RESOURCE_PLANNING_ENABLED', 'WORKSPACE_AGENTS_JSON']);
 const binding = value => typeof value === 'string' && BINDING.test(value) && !RESERVED_BINDINGS.has(value);
 const actor = value => typeof value === 'string' && ACTOR.test(value);
 const FIELDS = new Set(['name', 'nickname', 'credential_binding', 'actor_id', 'actor_kind', 'target', 'project_ids', 'enabled']);
@@ -29,6 +36,8 @@ const resolved = new WeakMap();
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
 const text = (value, max) => typeof value === 'string' && value.length > 0 && value.length <= max &&
   value.trim() === value && !/[\u0000-\u001f\u007f]/.test(value);
+// A display name goes into "[Name · assistant]" labels, so it may not close one early.
+const label = value => text(value, 100) && !value.includes(']');
 const credential = value => typeof value === 'string' && value.length > 0 && value.length <= 8192 && !/[\s\u0000-\u001f\u007f]/.test(value);
 const source = env => resolved.get(env)?.source ?? env;
 
@@ -74,7 +83,7 @@ function parseRegistry(configured) {
     // A misspelled field or malformed profile is a configuration error, never a request for wider access.
     for (const profile of Object.values(entries)) {
       if (!record(profile) || Object.keys(profile).some(key => !FIELDS.has(key)) || typeof profile.enabled !== 'boolean') return null;
-      if (!text(profile.name, 100) || (profile.nickname !== undefined && !text(profile.nickname, 100)) ||
+      if (!label(profile.name) || (profile.nickname !== undefined && !text(profile.nickname, 100)) ||
           !binding(profile.credential_binding) || !actor(profile.actor_id) || !actorKind(profile.actor_kind) ||
           !validTarget(profile.target)) return null;
       if (profile.project_ids !== '*' && (!Array.isArray(profile.project_ids) || !profile.project_ids.length ||
@@ -96,7 +105,7 @@ export function resolveProfile(env, id) {
 function configuredProfile(root, entries, id) {
   if (typeof id !== 'string' || !ID.test(id)) return null;
   const configured = entries && Object.hasOwn(entries, id) ? entries[id] : null;
-  if (!configured || configured.enabled !== true || !text(configured.name, 100) ||
+  if (!configured || configured.enabled !== true || !label(configured.name) ||
       !binding(configured.credential_binding) || !actor(configured.actor_id) || !actorKind(configured.actor_kind) ||
       !validTarget(configured.target) || !credential(root[configured.credential_binding])) return null;
   const projects = configured.project_ids === '*' ? '*' : Object.freeze([...configured.project_ids]);

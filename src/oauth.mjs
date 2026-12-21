@@ -149,8 +149,8 @@ export const page = (title, lines, refresh, status = 200) => new Response(
 // the operator's own notice: an https address with no login in it. OPERATOR_CONTACT is how to reach the operator.
 // A value that does not fit is treated as absent, and the page says no notice was published rather than hide it.
 const html = escapeHtml;
-// With a chosen profile the notice states that profile's reach (asked: the sign-in's own request, which the owner
-// may still change); otherwise, as for legacy and single-profile installs, it speaks of the key itself.
+// With a chosen or sole configured profile the notice states that profile's reach (asked: the sign-in's own request,
+// which the owner may still change); otherwise, as for a legacy install, it speaks of the key itself.
 export function privacyNotice(env, profile = null, asked = false) {
   let link = null;
   const address = env?.PRIVACY_NOTICE_URL, contact = env?.OPERATOR_CONTACT;
@@ -176,6 +176,8 @@ export const resolvedProfileLabel = profile => html(profile.name) + ' — ' + re
 // The sign-in asks which connection is wanted only where the operator configured several enabled profiles.
 // A legacy or single-profile install shows no choice and stores none, exactly as before.
 const choices = env => env.BRIDGE_IDENTITIES_JSON === undefined ? [] : allIdentityEnvironments(env);
+// The one enabled configured profile every sign-in gets, so a notice can state its real reach; null otherwise.
+export const soleProfile = env => { const profiles = choices(env); return profiles.length === 1 ? resolveProfile(env, identityId(profiles[0])) : null; };
 
 // The requesting browser is not trusted: its choice is only a request, stored with the pending sign-in and shown
 // to the owner, who still approves the connection and may give it another profile. The page is public, so it shows
@@ -194,7 +196,7 @@ function picker(request, profiles, status = 200) {
 }
 
 const waiting = (request, env, id, code, requested) => page('Waiting for the bridge owner',
-  [privacyNotice(env, requested, true),
+  [privacyNotice(env, requested ?? soleProfile(env), Boolean(requested)),
    ...(requested ? ['You asked to connect as <strong>' + html(requested.name) + '</strong>. The owner of this bridge sees this choice and decides which connection this sign-in gets.'] : []),
    'Pairing code: <strong>' + code.slice(0, 4) + '-' + code.slice(4) + '</strong>',
    (env.ACCESS_AUD ? 'The owner of this bridge approves this code at ' + issuer(request) + '/approve. ' : 'Give this code to the owner of this bridge. ') +
