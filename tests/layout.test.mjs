@@ -65,3 +65,54 @@ test('every page names the product once in its header and says underneath whose 
     assert.doesNotMatch(html, /Bridge \/ Capy/);
   }
 });
+
+// The band's picture as cells: every path is horizontal runs on half-cell rows (rain: vertical runs on half-cell columns).
+const band = html => /<div class="trace" data-s=(\w+)><svg class="sc" viewBox="0 0 1000 40" shape-rendering="crispEdges" aria-hidden="true">(.*?)<\/svg><\/div>/s.exec(html);
+
+test('the band is the river drawn in the page in whole cells: rain and the capybara while a page is live, an empty river when it stopped', async () => {
+  const env = environment(), [, state, live] = band((await signIn(env)).html);
+  assert.equal(state, 'live');
+  assert.match(live, /<rect class="rain" [^>]*fill="url\(#rn\)"\/><g transform="translate\(469 9\)"><g class="fer">(?:<path [^>]+\/>)+<\/g>/, 'the rain falls behind the capybara');
+  for (const path of live.matchAll(/<path stroke="([^"]+)" d="([^"]+)"\/>/g)) {
+    assert.match(path[1], /^#[0-9a-f]{6}$/);
+    assert.match(path[2], /^(?:(?:M\d+ \d+\.5h\d+)+|(?:M\d+\.5 \d+v\d+)+)$/, 'whole cells only');
+  }
+  const [, stopped, flat] = band(await (await call(env, '/approve')).text());
+  assert.equal(stopped, 'flat');
+  assert.doesNotMatch(flat, /class="fer"|class="rain"/);
+  assert.match(flat, /^<g id="hl" /, 'the far bank is still there');
+  const quiet = band(await layout({ title: 'T', body: '', owner: true }).text());
+  assert.equal(quiet[1], 'quiet');
+  assert.equal(quiet[2], live, 'a working page shows the same picture; only the stylesheet moves it');
+});
+
+test('the header carries the mark: sixteen cells square, every cell drawn but the four corners', async () => {
+  const html = (await signIn(environment())).html;
+  const mark = /<header class=top><span class=mark><svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">((?:<path stroke="#[0-9a-f]{6}" d="[M0-9 .h]+"\/>)+)<\/svg>[A-Za-z]+<\/span>/.exec(html)?.[1];
+  assert.ok(mark, 'the mark sits before the name');
+  const cells = new Set();
+  for (const run of mark.matchAll(/M(\d+) (\d+)\.5h(\d+)/g)) for (let x = Number(run[1]); x < Number(run[1]) + Number(run[3]); x++) {
+    assert.ok(x < 16 && Number(run[2]) < 16);
+    assert.equal(cells.has(x + ',' + run[2]), false, 'no cell is drawn twice');
+    cells.add(x + ',' + run[2]);
+  }
+  assert.equal(cells.size, 252);
+  for (const corner of ['0,0', '15,0', '0,15', '15,15']) assert.equal(cells.has(corner), false);
+  assert.match(mark, /stroke="#d8432b"/, 'with its one red rider');
+});
+
+test('the pictures move by whole cells, the rain and the bob fit the waiting page\'s reload, and all of it stops for reduced motion', () => {
+  assert.match(STYLE, /\.trace\[data-s=live\] \.rain\{animation:rain 4s steps\(32\) infinite\}\n@keyframes rain\{to\{transform:translate\(64px,160px\)\}\}/, 'thirty-two steps of two cells across and five down: one tile across, four down');
+  assert.match(STYLE, /\.trace\[data-s=live\] \.fer\{animation:bob 2s step-end infinite\}\n@keyframes bob\{50%\{transform:translateY\(1px\)\}\}/);
+  assert.match(STYLE, /@media \(prefers-reduced-motion:reduce\)\{\*,::before,::after\{animation:none!important;transition:none!important\}\}$/);
+  assert.match(STYLE, /:root\{[^}]*--px:4px;[^}]*color-scheme:light\}/);
+  assert.match(STYLE, /@media \(max-width:560px\)\{[^@]*:root\{--px:3px\}/, 'a cell is a whole number of pixels at every width');
+});
+
+test('nothing on a page is loaded for its pictures: no image, script or animation element, and every reference is to the page itself', async () => {
+  const env = environment();
+  for (const html of [(await signIn(env)).html, await (await call(env, '/approve')).text(), await layout({ title: 'T', body: '', owner: true, ownerLinks: true }).text()]) {
+    assert.doesNotMatch(html, /<image|<img\b|<picture\b|xlink|<script|<animate|<set\b|<foreignObject|background(?:-image)?:url|srcset/i);
+    for (const reference of html.matchAll(/(?:href|fill)="(?:url\()?([^")]+)\)?"/g)) assert.match(reference[1], /^(?:#[a-z]+|\/[a-z/-]*(?:\?[^"]*)?|none)$/, reference[0]);
+  }
+});
