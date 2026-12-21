@@ -33,7 +33,7 @@ test('schema.sql alone creates the whole schema on an empty database and can be 
   const first = tables();
   db.exec(read('schema.sql'));
   assert.deepEqual(tables(), first);
-  assert.equal(first.length, 25);
+  assert.equal(first.length, 26);
   for (const table of ['oauth_clients', 'oauth_requests', 'oauth_tokens', 'oauth_grant_identities', 'oauth_spent_refresh', 'subscriptions', 'deliveries', 'state']) assert.ok(first.includes(table), table);
   for (const table of ['crew_connection_delegations', 'crew_connection_claims']) assert.equal(first.includes(table), false, table);
 });

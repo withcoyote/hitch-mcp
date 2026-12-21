@@ -252,6 +252,8 @@ The choice is only a request. On `/approve` you can enter just the pairing code:
 
 This version adds a column to the database. A new install gets it from `schema.sql`. Every existing database, including a legacy install with no `BRIDGE_IDENTITIES_JSON`, needs `migrations/0004-requested-identity.sql` once, **before** deploying this version: without it both `/authorize` and `/approve` fail, so no sign-in can start or be approved. `migrations/0005-indexes.sql` is optional: it adds two read indexes that a new install already has, and is safe to apply at any time and to run again. See [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 
+Apply `migrations/0006-bridge-posts.sql` once as well (`npx wrangler@4.172.1 d1 execute <DB> --remote --file migrations/0006-bridge-posts.sql`), before or after deploying. It adds the `bridge_posts` table, where the Worker records the thread messages its profiles post, so the bridge's own posts no longer wake a watched thread or come back to an owner as work feedback. Until it is applied, sends still work (each logs `bridge_post_unrecorded`) and every thread message wakes as before. It is safe to run again. New installs get the table from `schema.sql`.
+
 ### Service users
 
 A profile can run on a Capy service user's key instead of a member's. A service user has no login or email, so several agents (for example one for Claude in Duet and one for Claude chat) can each have their own name in Capy without a new paid account. This is covered by local tests with synthetic data only; it has not been tried with a live service user.

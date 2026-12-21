@@ -7,6 +7,7 @@ import contract from '../contracts/contract.json' with { type: 'json' };
 import { projectOperationOffered, restrictedIdentity } from './capy-access.mjs';
 import { boundedText, unb64 } from './crypto.mjs';
 import { failure, toolResult } from './results.mjs';
+import { recordBridgePost } from './bridge-posts.mjs';
 
 const ORIGIN = 'https://api.capy.ai', MAX_BYTES = 1_000_000, MAX_ERROR_BYTES = 65_536, TIMEOUT_MS = 30_000, UPLOAD_MS = 60_000;
 // The largest file that can be sent inside one tool call. A larger file goes through capy_files_prepare_upload.
@@ -376,6 +377,7 @@ async function call(env, op, schema, input, context) {
   }
   const answer = await send(env, op.method, path + (query.size ? '?' + query : ''), op.body ? args : undefined);
   if (answer.failed) return answer.failed;
+  if (op.operation_id === 'messages.send') await recordBridgePost(env, input.threadId, answer.data?.id);
   if (op.operation_id === 'files.upload' && !(Array.isArray(answer.data?.targets) && answer.data.targets.every(storage))) return failure('unsafe_upload_target');
   if (!op.selectResult) return toolResult(answer.data);
   const selected = answer.data && typeof answer.data === 'object' && !Array.isArray(answer.data) ? op.selectResult(answer.data, input, env) : null;

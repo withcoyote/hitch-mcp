@@ -9,6 +9,7 @@ import { HELD, projectScope, queue } from './deliveries.mjs';
 import { AUTHORITY, ID, IDENT } from './issues.mjs';
 import { identityEnabled, identityId, projectAllowed } from './identities.mjs';
 import { isBridgeAuthored } from './bridge-authors.mjs';
+import { bridgePosts } from './bridge-posts.mjs';
 
 export const THREAD_EVENT = 'capy.thread.mention', THREAD_SCOPE = 'capy:managed-threads', MAX_WATCHES = 16;
 const PAGE = 50, LONGEST = 64 * 1024, BASELINE_PAGES = 4, READS = 8, REMEMBER = 100, MENTIONS = 50, RECENT_MS = 10 * 60_000, RECENT_PAGES = 2;
@@ -127,10 +128,11 @@ async function check(env, watch, subs, now, held) {
   await env.DB.prepare('UPDATE watches SET checked_at = ? WHERE identity_id = ? AND enrollment = ? AND ' + HELD).bind(now, identity, watch.enrollment, held.lease, identity).run();
   const read = async after => {
     const body = await capy(env, '/threads/' + watch.thread + '/messages', { limit: PAGE, after }, held.deadline);
-    for (const m of body.items) {
-      if (!ID.test(m.id ?? '') || !['user', 'assistant'].includes(m.source) || !tags(m, env)) continue;
+    const tagged = body.items.filter(m => ID.test(m.id ?? '') && ['user', 'assistant'].includes(m.source) && tags(m, env));
+    const posted = await bridgePosts(env, tagged.map(m => m.id));
+    for (const m of tagged) {
       const root = ID.test(m.editOf ?? '') ? m.editOf : m.id, when = Date.parse(m.createdAt);
-      if (!seen[root] && when > watch.added_at && !isBridgeAuthored(env, m)) {
+      if (!seen[root] && when > watch.added_at && !posted.has(m.id) && !isBridgeAuthored(env, m)) {
         mentions.push({ messageId: m.id, rootId: root, occurredAt: new Date(when).toISOString(), match: 'text_tag', source: m.source });
       }
       seen[root] = seen[m.id] = 1;

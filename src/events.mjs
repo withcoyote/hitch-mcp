@@ -6,6 +6,7 @@ import { definition as issueActivity, ISSUE_EVENT, ISSUE_SCOPE, scanIssues } fro
 import { definition as threadMention, scanThreads, THREAD_EVENT, THREAD_SCOPE } from './threads.mjs';
 import { identityEnabled, identityId } from './identities.mjs';
 import { permittedCallback } from './callbacks.mjs';
+import { pruneBridgePosts } from './bridge-posts.mjs';
 
 const LIFETIME_MS = 60 * 60_000, RETAIN_MS = 7 * 24 * 60 * 60_000, LEASE_MS = 3 * 60_000, SCAN_MS = 40_000, SUBSCRIPTIONS = 4;
 const MAX_CHALLENGE_BYTES = 4096;
@@ -321,6 +322,7 @@ export async function tick(env, now = Date.now(), { expireOAuth = true } = {}) {
     ] : []),
     env.DB.prepare("DELETE FROM deliveries WHERE identity_id = ? AND state NOT IN ('pending', 'sending') AND updated_at <= ?").bind(identity, now - RETAIN_MS),
   ]);
+  if (expireOAuth) await pruneBridgePosts(env, now);
   try { await scan(env, now); } catch { console.error(JSON.stringify({ event: 'scan_failed' })); }
   const due = await deliver(env, clock);
   await env.DB.prepare("INSERT INTO state (identity_id, key, value) VALUES (?, 'last_tick', ?) ON CONFLICT(identity_id, key) DO UPDATE SET value = excluded.value").bind(identity, new Date(now).toISOString()).run();

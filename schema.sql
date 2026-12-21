@@ -47,6 +47,12 @@ CREATE TABLE IF NOT EXISTS watches (
   PRIMARY KEY (identity_id, thread));
 CREATE INDEX IF NOT EXISTS watches_identity_checked ON watches(identity_id, checked_at);
 
+-- Thread messages this deployment posted. Capy's messages carry no author, so these ids keep the bridge's own posts
+-- out of thread wakes and owner feedback. Kept thirty days.
+CREATE TABLE IF NOT EXISTS bridge_posts (
+  message_id TEXT PRIMARY KEY, thread TEXT NOT NULL, identity_id TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS bridge_posts_created ON bridge_posts(created_at);
+
 CREATE TABLE IF NOT EXISTS state (
   identity_id TEXT NOT NULL DEFAULT 'legacy', key TEXT NOT NULL, value TEXT NOT NULL,
   PRIMARY KEY (identity_id, key));

@@ -6,6 +6,7 @@ import { signedHeaders } from './deliveries.mjs';
 import { authenticateCrewWorker } from './crew.mjs';
 import { identityEnabled, identityId, projectAllowed } from './identities.mjs';
 import { isBridgeAuthored } from './bridge-authors.mjs';
+import { bridgePosts } from './bridge-posts.mjs';
 import { resolveWorkResource } from './capy-access.mjs';
 import { position } from './threads.mjs';
 import { clientProfile } from './oauth.mjs';
@@ -52,7 +53,7 @@ async function scanOne(env, owner, deadline) {
       }
     } else page = await capy(env, '/issues/' + owner.resource_ref + '/comments', {}, deadline);
     if (!Array.isArray(page.items) || page.items.length > 1000) throw new Error('invalid_page');
-    const seen = JSON.parse(state.seen), currentIssueFingerprints = {}, changes = [];
+    const seen = JSON.parse(state.seen), currentIssueFingerprints = {}, found = [];
     for (const item of page.items) {
       if (!ID.test(item?.id ?? '')) continue;
       const source = owner.resource_kind === 'issue' ? 'comment' : item.source;
@@ -61,11 +62,13 @@ async function scanOne(env, owner, deadline) {
       const stamp = await sha256hex(canonical([item.id, item.text ?? item.body ?? '', item.editedAt ?? null]));
       const was = seen[root], occurred = Date.parse(item.editedAt ?? item.createdAt);
       if (was !== stamp && !isBridgeAuthored(env, item) && Number.isFinite(occurred) && occurred > floor) {
-        changes.push({ message_id: item.id, source, occurred_at: new Date(occurred).toISOString() });
+        found.push({ message_id: item.id, source, occurred_at: new Date(occurred).toISOString() });
       }
       seen[root] = stamp;
       currentIssueFingerprints[root] = stamp;
     }
+    const posted = owner.resource_kind === 'thread' ? await bridgePosts(env, found.map(c => c.message_id)) : new Set();
+    const changes = found.filter(c => !posted.has(c.message_id));
     const cursor = owner.resource_kind === 'thread' ? page.cursor ?? page.items.at(-1)?.id ?? state.cursor : null;
     const now = Date.now(), statements = [], notificationIds = [];
     // References only. No prompt, reply text, credentials, or broad recipient list enters a callback.

@@ -6,6 +6,7 @@ import { tick } from '../src/events.mjs';
 import { position } from '../src/threads.mjs';
 import { CREW_EVENT, subscribeCrew, tickCrew } from '../src/crew-events.mjs';
 import { tickWorkFeedback } from '../src/work-feedback.mjs';
+import { POST_RETAIN_MS } from '../src/bridge-posts.mjs';
 
 const ISSUE = 'capy.issue.activity', THREAD = 'capy.thread.mention';
 const TUNDRA = 'user_tundra', CREW = 'user_tundra_crew', KIWI = 'user_kiwi_crew', HUMAN = 'user_person';
@@ -253,4 +254,83 @@ test('explicit queued work and its result still wake their chosen workers when a
   assert.equal(w.wakes()[1].body.data.worker_id, requester.worker_id);
   assert.equal(w.wakes()[1].body.data.kind, 'task_result');
   assert.ok(w.f.calls.every(call => call.method === 'GET'), 'queue delivery introduces no Capy writes');
+});
+
+// Capy's thread message shape (MessageEncoded) has no author field; a send answers only { id, deduped }.
+const DOCUMENTED = ['id', 'source', 'tool', 'feedbackRequest', 'calls', 'text', 'authorName', 'sender', 'clientKey', 'editOf',
+  'model', 'modelDefault', 'callId', 'attachments', 'references', 'createdAt'];
+function storeSends(t, w) {
+  const inner = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', async (address, init = {}) => {
+    const match = /^\/api\/v1\/threads\/([^/]+)\/message$/.exec(new URL(address).pathname);
+    if (!match || init.method !== 'POST') return inner(address, init);
+    const body = JSON.parse(init.body);
+    const item = w.say(body.text, { authorName: body.text.slice(1, body.text.indexOf(' ·')), clientKey: body.clientKey }, match[1]);
+    return Response.json({ id: item.id, deduped: false });
+  });
+}
+const mentioned = w => w.wakes(THREAD).flatMap(wake => wake.data.mentions.map(m => m.messageId));
+
+async function watchedThread(t) {
+  const w = await watching(t);
+  w.capy.threads.thread_harbor = { projectId: HARBOR, messages: [] };
+  await w.subscribe(THREAD);
+  assert.equal((await w.conn.tool('bridge_thread_watch_add', { thread_id: 'thread_harbor' })).isError, undefined);
+  await w.run();
+  storeSends(t, w);
+  return w;
+}
+
+test('a thread message any profile posted through the bridge wakes no watch, though it has no author field', async t => {
+  const w = await watchedThread(t), tag = '<@' + TUNDRA + '>';
+  const senders = [w.conn, await connection(w.env, 'tundra_crew'), await connection(w.env, 'kiwi_crew')];
+  for (const [n, sender] of senders.entries()) {
+    const sent = await sender.tool('capy_message_send', { threadId: 'thread_harbor', text: tag + ' bridge note', clientKey: 'bridge-' + n });
+    assert.equal(sent.isError, undefined);
+  }
+  const posted = w.capy.threads.thread_harbor.messages;
+  assert.equal(posted.length, 3);
+  assert.ok(posted.every(m => Object.keys(m).every(key => DOCUMENTED.includes(key))));
+  disableKiwiAndRemoveCrewKey(w.env);
+  const human = w.say(tag + ' please review', { authorName: 'Morgan', clientKey: 'human-1' });
+  await w.run(); await w.run();
+  assert.deepEqual(mentioned(w), [human.id]);
+});
+
+test('without the bridge_posts table a send still succeeds and thread messages wake as before', async t => {
+  const w = await watchedThread(t), tag = '<@' + TUNDRA + '>', errors = [];
+  w.env.DB.raw.exec('DROP TABLE bridge_posts');
+  t.mock.method(console, 'error', line => errors.push(JSON.parse(line)));
+  const sent = await w.conn.tool('capy_message_send', { threadId: 'thread_harbor', text: tag + ' bridge note', clientKey: 'bridge-1' });
+  assert.equal(sent.isError, undefined);
+  assert.equal(sent.structuredContent.id, w.capy.threads.thread_harbor.messages[0].id);
+  await w.run();
+  assert.deepEqual(mentioned(w), [w.capy.threads.thread_harbor.messages[0].id]);
+  assert.deepEqual(errors, [{ event: 'bridge_post_unrecorded' }]);
+});
+
+test('the scheduled run forgets recorded posts after thirty days', async t => {
+  const w = await watching(t), db = w.env.DB.raw, now = Date.now();
+  const insert = db.prepare("INSERT INTO bridge_posts VALUES (?, 'thread_harbor', 'legacy', ?)");
+  insert.run('msg_old', now - POST_RETAIN_MS - 1);
+  insert.run('msg_kept', now - POST_RETAIN_MS + 120_000);
+  await w.run();
+  assert.deepEqual(db.prepare('SELECT message_id FROM bridge_posts').all().map(r => r.message_id), ['msg_kept']);
+});
+
+test('an owner posting into its owned thread gets no feedback about its own post; a human message of the same shape does', async t => {
+  const w = await owned(t);
+  w.f.intercept(call => {
+    if (call.method !== 'POST' || !call.path.endsWith('/thread_harbor/message')) return null;
+    const item = w.add(call.body.text, { authorName: 'Tundra Crew', clientKey: call.body.clientKey });
+    return Response.json({ id: item.id, deduped: false });
+  });
+  const sent = await w.conn.tool('capy_message_send', { threadId: 'thread_harbor', text: 'Progress so far', clientKey: 'owner-1',
+    bridge_owner: { ...proof(w.worker), epoch: 1, request_id: 'owner-1' } });
+  assert.equal(sent.isError, undefined);
+  const human = w.add('Please also check the docs', { authorName: 'Morgan' });
+  await tickWorkFeedback(w.conn.resolved);
+  assert.equal(w.wakes().length, 1);
+  const result = await w.conn.tool('bridge_feedback_get', { ...proof(w.worker), notification_id: w.wakes()[0].body.data.notification_id });
+  assert.deepEqual(result.structuredContent.changes.map(c => c.message_id), [human.id]);
 });
