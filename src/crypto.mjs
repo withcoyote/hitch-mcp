@@ -1,6 +1,6 @@
 const text = new TextEncoder();
 
-export const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
 export const unb64 = value => Uint8Array.from(atob(value), c => c.charCodeAt(0));
 export const b64url = bytes => b64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 export const randomToken = (bytes = 32) => b64url(crypto.getRandomValues(new Uint8Array(bytes)));

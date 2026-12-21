@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { database } from './d1.mjs';
-import { allIdentityEnvironments, configuredBridgeActorIds, configuredBridgeActors, identityEnabled,
+import { allIdentityEnvironments, configuredBridgeActors, identityEnabled,
   identityId, resolveProfile } from '../src/identities.mjs';
 import { isBridgeActor, isBridgeAuthored } from '../src/bridge-authors.mjs';
 import { scanIssues } from '../src/issues.mjs';
@@ -69,7 +69,7 @@ test('the legacy single-key setup can be a service user through ACTOR_KIND', () 
 test('bridge authorship recognises a service user the way Capy reports it: kind "user" with a service_ id', () => {
   const env = configured();
   assert.deepEqual([...configuredBridgeActors(env)].map(a => a.kind + ':' + a.id), ['user:user_kiwi', 'service:service_heron', 'service:service_wren']);
-  assert.deepEqual([...configuredBridgeActorIds(env)], ['user_kiwi', 'service_heron', 'service_wren']);
+  assert.deepEqual(configuredBridgeActors(env).map(actor => actor.id), ['user_kiwi', 'service_heron', 'service_wren']);
   // Capy's published IssueActorEncoded has kinds "user" and "thread"; a service user's id starts with service_.
   assert.equal(isBridgeActor(env, { kind: 'user', id: 'service_heron' }), true);
   assert.equal(isBridgeActor(env, { kind: 'service', id: 'service_heron' }), true, 'a later "service" kind is accepted for a service profile');

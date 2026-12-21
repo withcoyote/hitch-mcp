@@ -239,7 +239,7 @@ export async function dispatchOwnedMutation(env, grant, proof, reservation) {
 }
 
 /** Only the server-side executor may settle a known response. Unknown/timeout stays blocking. */
-export async function settleOwnedMutation(env, reservation, verdict) {
+async function settleOwnedMutation(env, reservation, verdict) {
   const e = await executor(env, reservation);
   plain(verdict, ['outcome', 'receipt']);
   if (!['applied', 'not_applied', 'uncertain'].includes(verdict.outcome)) refuse('ownership_invalid_verdict');

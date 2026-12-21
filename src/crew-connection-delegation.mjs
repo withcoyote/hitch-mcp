@@ -127,7 +127,7 @@ export async function delegateConnection(env, grant, args, now) {
   return connectionWorkerStatus(env, grant, { worker_id: args.worker_id }, now);
 }
 
-export async function revokeConnectionDelegation(env, grant, args, now) {
+async function revokeConnectionDelegation(env, grant, args, now) {
   await environment(env, grant, now); id(args.worker_id); token(args.worker_token);
   await authenticateCrewWorker(env, grant, args.worker_id, args.worker_token, at(now));
   const hash = await sha256hex(args.worker_token), time = at(now);
@@ -139,7 +139,7 @@ export async function revokeConnectionDelegation(env, grant, args, now) {
   return connectionWorkerStatus(env, grant, { worker_id: args.worker_id }, now);
 }
 
-export async function connectionWorkerStatus(env, grant, args, now) {
+async function connectionWorkerStatus(env, grant, args, now) {
   await environment(env, grant, now); id(args.worker_id);
   const time = at(now), peer = peerGuard(grant, args.worker_id, time);
   enabled(env, grant);
@@ -164,7 +164,7 @@ export async function connectionWorkerStatus(env, grant, args, now) {
     authority_note: 'Every caller using this OAuth connection may use the approved queue permissions. Conversation labels do not authenticate callers. Claim permission can renew its own still-live delegated task lease. No Capy write, ownership, enrollment, worker-enrollment renewal, or credential-recovery authority is delegated.' };
 }
 
-export async function listConnectionJobs(env, grant, args, now) {
+async function listConnectionJobs(env, grant, args, now) {
   const authority = await authorityFor(env, grant, args.worker_id, 'read', now);
   const limit = seconds(args.limit, 25, 1, 50), g = guard(authority, 'read', at(now));
   enabled(env, grant);
@@ -177,7 +177,7 @@ export async function listConnectionJobs(env, grant, args, now) {
   return { jobs: rows.results.map(row => jobView(row)) };
 }
 
-export async function getConnectionJob(env, grant, args, now) {
+async function getConnectionJob(env, grant, args, now) {
   id(args.job_id);
   const authority = await authorityFor(env, grant, args.worker_id, 'read', now), g = guard(authority, 'read', at(now));
   enabled(env, grant);
@@ -188,7 +188,7 @@ export async function getConnectionJob(env, grant, args, now) {
   return jobView(row, true);
 }
 
-export async function enqueueConnectionJob(env, grant, args, now) {
+async function enqueueConnectionJob(env, grant, args, now) {
   id(args.target_worker_id); requestId(args.request_id);
   const prompt = str(args.prompt, 1, 8192), ttl = seconds(args.ttl_seconds, CREW_LIMITS.jobTtlSeconds, 60, 86400);
   if (!prompt.trim()) refuse('invalid_arguments');
@@ -248,7 +248,7 @@ async function liveClaimReceipt(env, authority, args, requestHash, now) {
   return { row, live };
 }
 
-export async function claimConnectionJob(env, grant, args, now) {
+async function claimConnectionJob(env, grant, args, now) {
   id(args.job_id); requestId(args.request_id);
   const duration = seconds(args.lease_seconds, 300, 30, 900);
   const authority = await authorityFor(env, grant, args.worker_id, 'claim', now);
@@ -317,7 +317,7 @@ function receiptGuard(authority, job, leaseHash, matchingDeadline = false) {
   };
 }
 
-export async function renewConnectionLease(env, grant, args, now) {
+async function renewConnectionLease(env, grant, args, now) {
   id(args.job_id); token(args.lease_token);
   const duration = seconds(args.lease_seconds, 300, 30, 900);
   const authority = await authorityFor(env, grant, args.worker_id, 'claim', now);
@@ -374,7 +374,7 @@ export async function renewConnectionLease(env, grant, args, now) {
   return { ...jobView(row), renewal_note: 'The same active claim was renewed. This is not a new execution admission. An uncertain retry may extend the deadline again within the existing hard limits; renewal is not exactly idempotent.' };
 }
 
-export async function finishConnectionJob(env, grant, args, state, now) {
+async function finishConnectionJob(env, grant, args, state, now) {
   id(args.job_id); token(args.lease_token);
   if (!['completed', 'failed'].includes(state)) refuse('invalid_arguments');
   const result = str(args.result, 0, 16384);

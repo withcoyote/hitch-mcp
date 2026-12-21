@@ -40,7 +40,7 @@ Under the previous policy, only `issues.list` changed. It accepts optional `orde
 
 The description decides nothing about what is offered. Three original files do:
 
-- `contracts/policy.csv` gives every operation a tool name, a category and a scope. An operation with no row stops generation.
+- `contracts/policy.csv` gives every operation a tool name, a category and a scope. An operation with no row stops generation. The scope is descriptive only: the generator copies it into the contract, but the Worker never reads it. Project access is decided in `src/capy-access.mjs`.
 - The Worker offers only operations on its own allowlist and the tools it defines explicitly in `src/capytools.mjs`. Publishing an endpoint does not enable it.
 - `contracts/field-policy.csv` keeps `projectId` mandatory when listing or creating threads and removes `dock` from automation creation. The generated contract now retains `captainId` and `dock` on thread creation, and `dock` on automation updates.
 

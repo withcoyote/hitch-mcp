@@ -2,7 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { environment } from './d1.mjs';
-import { configuredBridgeActorIds, allIdentityEnvironments, identityEnabled, projectAllowed, resolveProfile } from '../src/identities.mjs';
+import { configuredBridgeActors, allIdentityEnvironments, identityEnabled, projectAllowed, resolveProfile } from '../src/identities.mjs';
+
+const actorIds = env => configuredBridgeActors(env).map(actor => actor.id);
 import { deliver } from '../src/deliveries.mjs';
 import { continueAuthorization, token } from '../src/oauth.mjs';
 import { open, seal, sha256hex } from '../src/crypto.mjs';
@@ -24,7 +26,7 @@ test('a registry setting is parsed once and every lookup still gives the same an
   assert.deepEqual(resolveProfile(env, 'cached_once'), first);
   assert.equal(identityEnabled(selected), true);
   assert.equal(projectAllowed(selected, HARBOR), true);
-  assert.deepEqual(configuredBridgeActorIds(env), ['user_cached_once']);
+  assert.deepEqual(actorIds(env), ['user_cached_once']);
   assert.equal(parsesOf(parse, configured), 1);
   assert.equal(first.name, 'Agent cached_once');
 });
@@ -54,7 +56,7 @@ test('a changed setting is a new registry, and a refused one stays refused', t =
     env.BRIDGE_IDENTITIES_JSON = malformed;
     assert.deepEqual(allIdentityEnvironments(env), []);
     assert.deepEqual(allIdentityEnvironments(env), []);
-    assert.deepEqual(configuredBridgeActorIds(env), []);
+    assert.deepEqual(actorIds(env), []);
     assert.equal(parsesOf(parse, malformed), 1, 'a refused setting is not parsed again');
   }
 });
@@ -77,7 +79,7 @@ test('the legacy registry still follows the settings it is built from', () => {
   env.BRIDGE_PROFILE_NAME = 'Night Desk';
   env.ACTOR_ID = 'user_changed';
   assert.deepEqual([resolveProfile(env, 'legacy').name, resolveProfile(env, 'legacy').actorId], ['Night Desk', 'user_changed']);
-  assert.deepEqual(configuredBridgeActorIds(env), ['user_changed']);
+  assert.deepEqual(actorIds(env), ['user_changed']);
   env.TARGET = 'Not A Target';
   assert.equal(resolveProfile(env, 'legacy'), null);
 });

@@ -19,7 +19,7 @@ export function profileTools(env) {
     run: async (env, args, grant) => {
       const expired = () => ({ isError: true, content: [{ type: 'text', text: 'connection_expired' }], structuredContent: { error: { code: 'connection_expired' } } });
       if (!identityEnabled(env)) return expired();
-      const identity = identityId(env), parts = [env.BRIDGE_PROFILE_NAMESPACE ?? 'capy', env.ACTOR_ID];
+      const identity = identityId(env), parts = ['capy', env.ACTOR_ID];
       // Preserve the existing public ID for legacy connections. New profiles get separate IDs even
       // when an operator temporarily configures the same upstream actor for two approved profiles.
       if (identity !== 'legacy') parts.push(identity);

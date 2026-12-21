@@ -1,6 +1,6 @@
 # Compatibility notes
 
-## Capy 0.12 and the API description fetched 2026-12-12
+## Capy 0.12 and the API description fetched 2026-12-19
 
 The bridge uses the [pinned public API](../contracts/PROVENANCE.md). These are the parts of [Capy 0.12](https://capy.ai/changelog/0.12.0) you can use for conversations and handoffs.
 

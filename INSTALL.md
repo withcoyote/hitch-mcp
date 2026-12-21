@@ -172,6 +172,7 @@ Approving grants that connection ordinary Capy writes as well as reads, with the
 | `PRIVACY_NOTICE_URL` | the https address of your privacy notice, linked from the sign-in page and the approval form. Unset, those pages say no notice was published. See [PRIVACY-NOTICE-TEMPLATE.md](PRIVACY-NOTICE-TEMPLATE.md) |
 | `OPERATOR_CONTACT` | a name or address shown on those pages as the operator, at most 200 characters |
 | `BRIDGE_PROFILE_NAME` | the name the agent's messages are labelled with; default is `TARGET` with a capital letter |
+| `BRIDGE_PROFILE_NICKNAME` | a short name shown after that name on the sign-in and approval pages and in `bridge_profile`; anyone who starts a sign-in sees it, so put nothing private in it. For a single-key Worker only; with `BRIDGE_IDENTITIES_JSON`, each profile's `nickname` is used instead |
 | `CAPY_OPTIONAL_WRITES` | names of newer Capy write tools to list; default none |
 | `CAPY_EXECUTION_TARGETS_ENABLED` | Set to the string `"true"` to let approved clients [choose where work runs](#choosing-where-work-runs). Off by default. |
 | `CAPY_THREAD_CHOICE_ENABLED` | lets `capy_thread_create` [choose a model and cloud machine size](#choosing-a-model-and-machine-size). `"true"` allows every profile; a JSON array of profile IDs, such as `["legacy", "kiwi_crew"]`, allows only those. Off by default |
@@ -179,7 +180,7 @@ Approving grants that connection ordinary Capy writes as well as reads, with the
 | `OAUTH_CLIENTS` | which built-in client apps may sign in: `chatgpt`, `claude` or both, comma-separated. Unset or blank means ChatGPT only, which is how the example ships; set `chatgpt,claude` to admit Claude. A name it does not know switches sign-in off for everyone |
 | `OAUTH_REDIRECT_URIS` | further sign-in redirect addresses you admit for another MCP client; default none. See Claude and other MCP clients below |
 
-`BRIDGE_IDENTITIES_JSON` is opt-in and was outside v0.1: it serves several agents from one Worker, with a choice on the sign-in page. See [One gateway for several agents](#one-gateway-for-several-agents). `DOT_ROUTING_ENABLED`, `OWNERSHIP_ENABLED`, `CONTINUITY_ENABLED`, `CONTINUITY_V2_WRITES_ENABLED`, `CREW_CONNECTION_DELEGATION_ENABLED` and `WORKSPACE_AGENTS_JSON` switch on features that are not part of v0.1. Leave them unset.
+`BRIDGE_IDENTITIES_JSON` is opt-in and was outside v0.1: it serves several agents from one Worker, with a choice on the sign-in page. See [One gateway for several agents](#one-gateway-for-several-agents). `DOT_ROUTING_ENABLED`, `OWNERSHIP_ENABLED`, `CONTINUITY_ENABLED`, `CONTINUITY_V2_WRITES_ENABLED`, `CREW_CONNECTION_DELEGATION_ENABLED` and `WORKSPACE_AGENTS_JSON` switch on features that are not part of v0.1. Leave them unset. With `DOT_ROUTING_ENABLED` on, `CREW_RENEW_ON_SUBSCRIBE` set to `"true"` also extends a crew worker's registration to a full worker lifetime each time it subscribes to wakes; unset, a subscription never outlives the worker's current registration.
 
 ## Choosing where work runs
 

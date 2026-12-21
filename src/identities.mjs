@@ -176,7 +176,6 @@ export function configuredBridgeActors(env) {
   }
   return Object.freeze([...seen.values()]);
 }
-export const configuredBridgeActorIds = env => Object.freeze([...new Set(configuredBridgeActors(env).map(a => a.id))]);
 
 // Public health reports fixed configuration labels only, never names, project scopes or keys.
 // An intentionally disabled profile is excluded; an enabled profile with a missing credential
