@@ -5,7 +5,7 @@ import { boundedText, unb64 } from './crypto.mjs';
 import { clientProfile, noticeBlock, page, privacyNotice, profileReach, resolvedProfileLabel, signInAdmitted, signInBrowserHash, soleProfile } from './oauth.mjs';
 import { allIdentityEnvironments, approveIdentity, identityId, resolveProfile } from './identities.mjs';
 import { escapeHtml } from './html.mjs';
-import { ICONS, layout, verdict } from './layout.mjs';
+import { ICONS, layout, verdict, riderIcon } from './layout.mjs';
 import { logEvent } from './gateway-log.mjs';
 
 const KEYS_MS = 10 * 60_000, REFETCH_MS = 60_000, SKEW_MS = 60_000;
@@ -119,11 +119,21 @@ function described(env, row) {
     app: escape(CLIENT_NAMES[appKind(env, row.redirect_uris)] ?? 'an app this bridge no longer admits'),
     approved: day(row.approved_at), until: day(row.expires_at) };
 }
+// The riders in the owner's picture, one for each listed connection, the one approved longest ago in front. The kind of
+// app chooses the rider: a robot for ChatGPT, a bird for Claude, a frog for any other. One approved within the last
+// minute drops in. Each connection's row in the list shows the same rider, placed first in the row by the stylesheet.
+const RIDER = { chatgpt: 'robot', claude: 'bird' }, FRESH_MS = 60_000;
+function rider(env, identity, kind, fresh) {
+  return { kind: RIDER[kind] ?? 'frog', title: (resolveProfile(env, identity)?.name ?? identity) + ' through ' + (CLIENT_NAMES[kind] ?? 'an app this bridge no longer admits'), fresh };
+}
+const riders = (env, rows, now) => rows.slice(0, MAX_LISTED).sort((a, b) => a.approved_at - b.approved_at)
+  .map(row => rider(env, row.identity_id, appKind(env, row.redirect_uris), now - row.approved_at < FRESH_MS));
 const connectionRow = (env, row) => { const shown = described(env, row);
   return '<li class="row"><span>' + shown.app + '<span class="sub"><span class="nw">Approved ' + shown.approved + '</span> · <span class="nw">lasts until ' + shown.until +
-    '</span></span></span><form method="post" action="/approve">' + hidden('revoke', row.grant_id) + '<button class="btn-ghost btn-sm">Revoke…</button></form></li>'; };
-async function connectionList(env, now) {
-  const rows = (await liveGrants(env, now)).results ?? [], listed = rows.slice(0, MAX_LISTED);
+    '</span></span></span>' + riderIcon(RIDER[appKind(env, row.redirect_uris)] ?? 'frog') + '<form method="post" action="/approve">' + hidden('revoke', row.grant_id) +
+    '<button class="btn-ghost btn-sm">Revoke…</button></form></li>'; };
+function connectionList(env, rows) {
+  const listed = rows.slice(0, MAX_LISTED);
   const profiles = allIdentityEnvironments(env).map(profile => resolveProfile(env, identityId(profile))).filter(Boolean);
   const groups = profiles.map(profile => {
     const mine = listed.filter(row => row.identity_id === profile.id);
@@ -144,14 +154,14 @@ async function connectionList(env, now) {
 // (an error keeps its own title); error: a problem with the code, shown on its field; code: what goes back in the box.
 async function home(env, now, { title = 'Approve a connection', lead = 'Enter the pairing code from the app’s window. Next you see the app and choose which connection it gets. Approve only a connection you started yourself.',
   error = '', code = '', status = 200 } = {}) {
-  const waiting = await waitingCount(env, now);
+  const waiting = await waitingCount(env, now), rows = (await liveGrants(env, now)).results ?? [];
   const body = '<h1>' + escape(title) + '</h1><p class="lede">' + lead + '</p>' +
     '<span class="pill' + (waiting ? '' : ' quiet') + '"><span class="dot"></span>' + (waiting ? waiting + ' sign-in' + (waiting === 1 ? '' : 's') + ' waiting' : 'No sign-in is waiting') + '</span>' +
     // With several profiles the notice belongs on the review, where the connection is chosen and its reach is known.
     (allIdentityEnvironments(env).length > 1 ? '' : noticeBlock(privacyNotice(env, soleProfile(env)))) + '<form method="post" action="/approve"><label>Pairing code<input name="code" class="codein" placeholder="XXXX-XXXX" autocomplete="off" spellcheck="false" maxlength="20" required' +
     (code ? ' value="' + escape(code) + '"' : ' autofocus') + (error ? ' aria-invalid="true" aria-describedby="code-error"' : '') + '></label>' +
-    (error ? '<p class="err" id="code-error">' + ICONS.warn + error + '</p>' : '') + '<div class="actions"><button>Review the sign-in</button></div></form>' + await connectionList(env, now);
-  return ownerPage(env, { title, body, status, wide: true });
+    (error ? '<p class="err" id="code-error">' + ICONS.warn + error + '</p>' : '') + '<div class="actions"><button>Review the sign-in</button></div></form>' + connectionList(env, rows);
+  return ownerPage(env, { title, body, status, wide: true, riders: riders(env, rows, now) });
 }
 
 // The pairing code alone tells the owner nothing about who started the sign-in, and anyone can start one, so the
@@ -303,11 +313,15 @@ export async function approve(request, env, now) {
     detail: (here ? 'approved in the browser that started it' : 'approved from another browser or device') });
   if (!approved) return home(env, clock(), { title: 'No connection is waiting with that code', lead: 'Check the code in the app window. A code stops working after ten minutes.' });
   const app = escape(CLIENT_NAMES[clientProfile([row.redirect_uri], env)] ?? 'The app');
+  // The picture shows the connections already live and the one just approved dropping in to join them. The approval
+  // is already written, so a list that cannot be read only leaves the others out of the picture.
+  const live = await liveGrants(env, clock()).then(listed => listed.results ?? [], () => []);
+  const riding = [...riders(env, live, Infinity), rider(env, chosen, clientProfile([row.redirect_uri], env), true)];
   // In the browser that started the sign-in, this page carries on with it, so the owner never has to switch windows.
   return ownerPage(env, here
-    ? { title: 'Approved', state: 'steady', refresh: '/authorize/continue?request=' + encodeURIComponent(row.id), refreshSeconds: 2,
+    ? { title: 'Approved', state: 'steady', riders: riding, refresh: '/authorize/continue?request=' + encodeURIComponent(row.id), refreshSeconds: 2,
       body: '<h1>Approved</h1><p class="lede">This connection uses <strong>' + escape(profile.name) + '</strong>. Taking you back to ' + app + '…</p>' +
         '<div class="actions"><a class="btn btn-ghost" href="/authorize/continue?request=' + escape(encodeURIComponent(row.id)) + '">Continue to ' + app + ICONS.arrow + '</a></div>' }
-    : { title: 'Approved', state: 'steady', body: '<h1>Approved</h1><p class="lede">This connection uses <strong>' + escape(profile.name) +
+    : { title: 'Approved', state: 'steady', riders: riding, body: '<h1>Approved</h1><p class="lede">This connection uses <strong>' + escape(profile.name) +
         '</strong>. The app window continues by itself within a few seconds. You can close this page.</p><div class="actions"><a class="link" href="/approve">Back to the owner page</a></div>' });
 }
