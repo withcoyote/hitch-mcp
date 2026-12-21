@@ -99,7 +99,9 @@ test('the header carries the mark: sixteen cells square, every cell drawn but th
   }
   assert.equal(cells.size, 252);
   for (const corner of ['0,0', '15,0', '0,15', '15,15']) assert.equal(cells.has(corner), false);
-  assert.match(mark, /stroke="#d8432b"/, 'with its one red rider');
+  assert.match(mark, /stroke="#f3ead7"/, 'an H in paper');
+  assert.match(mark, /stroke="#d8432b"/, 'tied with a red rope');
+  assert.doesNotMatch(mark, /stroke="#b8935f"/, 'and no capybara: the mark carries none of its fur');
 });
 
 test('the pictures move by whole cells, the rain and the bob fit the waiting page\'s reload, and all of it stops for reduced motion', () => {
@@ -143,10 +145,11 @@ test('the tab icon is the mark written into the page itself: the header\'s drawi
     for (const path of mark.matchAll(/<path stroke="(#[0-9a-f]{6})" d="([^"]+)"\/>/g)) for (const run of path[2].matchAll(/M(\d+) (\d+)\.5h(\d+)/g))
       for (let x = Number(run[1]); x < Number(run[1]) + Number(run[3]); x++) cells[Number(run[2])][x] = path[1];
     assert.deepEqual(small, cells);
-    // The 32-pixel icon is its own drawing: the same sky, capybara and red rider.
+    // The 32-pixel icon is its own drawing: the same tile, paper H and red rope.
     assert.equal(large.length, 32);
     assert.ok(large.every(row => row.length === 32));
-    for (const colour of ['#1e3557', '#b8935f', '#d8432b']) assert.ok(small.flat().includes(colour) && large.flat().includes(colour), colour);
+    for (const colour of ['#1e3557', '#f3ead7', '#d8432b']) assert.ok(small.flat().includes(colour) && large.flat().includes(colour), colour);
+    for (const icon of [small, large]) assert.deepEqual([...new Set(icon.flat().filter(Boolean))].sort(), ['#1e3557', '#d8432b', '#f3ead7'], 'three colours, nothing more');
     for (const [x, y] of [[0, 0], [31, 0], [0, 31], [31, 31]]) assert.equal(large[y][x], null, 'its corners are cut like the small one\'s');
     assert.doesNotMatch(html, /<img\b|<image\b|<picture\b|background(?:-image)?:url|srcset/i);
   }
