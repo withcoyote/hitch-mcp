@@ -34,7 +34,7 @@ Your approval at `/approve` is what stands between a caller and that access. App
 - Access tokens, refresh tokens and authorization codes are stored only as SHA-256 hashes.
 - The pairing code is stored as shown, for the ten minutes a pending sign-in lasts, so the owner can match it at `/approve`. It is not a credential on its own: it authorises nothing without the owner's Access login and the browser that started the sign-in.
 - Callback signing secrets are stored encrypted under `SUBSCRIPTION_ENCRYPTION_KEY`. Callback addresses are stored in plain text.
-- The `gateway_log` table behind `/owner/logs` holds fixed labels, profile ids and counts. It never holds a key, token, pairing code, callback address, email or message text. Entries are kept 14 days, at most 20,000.
+- The `gateway_log` table behind `/owner/logs` holds fixed labels, profile ids and counts. It never holds a key, token, pairing code, callback address, email or message text. Entries are kept 14 days, at most 20,000. The Worker prunes as it writes, so this holds without the cron trigger.
 - Wakes go only to hosts listed in `CALLBACK_HOSTS`, over HTTPS, signed. With the setting empty, none are sent.
 
 [PRIVACY-NOTICE-TEMPLATE.md](PRIVACY-NOTICE-TEMPLATE.md) lists everything the database and logs hold, for the notice you publish.

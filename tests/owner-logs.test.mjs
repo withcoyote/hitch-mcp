@@ -159,6 +159,24 @@ test('scheduled runs delete entries older than fourteen days and keep at most 20
   assert.deepEqual(env.DB.raw.prepare('SELECT at FROM gateway_log').all().map(row => row.at), [now - 14 * DAY + 60_000]);
 });
 
+test('without any scheduled run, writing to the log prunes it every hundredth entry', async t => {
+  // The default install has no cron trigger, so the log must stay bounded by its own writes.
+  const env = bridge(t), now = Date.now();
+  const statement = env.DB.raw.prepare("INSERT INTO gateway_log (at, kind, status) VALUES (?, 'wake', 'delivered')");
+  env.DB.raw.exec('BEGIN');
+  for (let n = 0; n < 5; n++) statement.run(now - 15 * DAY);
+  for (let n = 0; n < 20_000; n++) statement.run(now - 1000);
+  env.DB.raw.exec('COMMIT');
+  const count = () => env.DB.raw.prepare('SELECT count(*) AS n FROM gateway_log').get().n;
+  for (let n = 0; n < 94; n++) await logEvent(env, { kind: 'capy', status: 'error', reason: 'upstream_http_error' });
+  assert.equal(count(), 20_099, 'nothing is pruned before the hundredth entry');
+  await logEvent(env, { kind: 'capy', status: 'error', reason: 'upstream_http_error' });
+  assert.equal(count(), 20_000);
+  assert.equal(env.DB.raw.prepare('SELECT count(*) AS n FROM gateway_log WHERE at <= ?').get(now - 14 * DAY).n, 0, 'old entries are gone');
+  assert.equal(env.DB.raw.prepare('SELECT min(id) AS id FROM gateway_log').get().id, 101, 'the oldest go first');
+  assert.equal(env.DB.raw.prepare('SELECT max(id) AS id FROM gateway_log').get().id, 20_100);
+});
+
 test('only known kinds and outcomes are recorded, with bounded labels, and without the table nothing breaks', async t => {
   const env = bridge(t);
   await logEvent(env, { kind: 'wake', status: 'not_a_status' });

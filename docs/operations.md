@@ -45,7 +45,7 @@ A read-only page. Look here before opening the Worker logs in the Cloudflare das
 
 Filter events by profile, kind, status and time. They list newest first, 50 to a page, in UTC. Entries hold fixed labels, profile ids and counts. They never hold a key, token, pairing code, callback address, email or message text.
 
-The scheduled run deletes entries after 14 days and keeps at most 20,000. Scans and wakes are recorded only while the cron trigger runs. A database created before the log existed needs `migrations/0007-gateway-log.sql`; until then the page says no log exists yet.
+Entries are deleted after 14 days and at most 20,000 are kept. The Worker prunes the log every hundredth entry it writes, and on each scheduled run if the cron trigger is set, so retention does not need the cron trigger. Scans and wakes are recorded only while the cron trigger runs. A database created before the log existed needs `migrations/0007-gateway-log.sql`; until then the page says no log exists yet.
 
 ### Owner recovery (`/owner-recovery`)
 
