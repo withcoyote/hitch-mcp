@@ -154,3 +154,11 @@ test('the tab icon is the mark written into the page itself: the header\'s drawi
     assert.doesNotMatch(html, /<img\b|<image\b|<picture\b|background(?:-image)?:url|srcset/i);
   }
 });
+
+test('the reload address is escaped like every other attribute value', async () => {
+  const html = await layout({ title: 'T', body: '', refresh: '/authorize/continue?request=a&b="><script>x</script>', refreshSeconds: '2"><x' }).text();
+  assert.match(html, /<meta http-equiv="refresh" content="0;url=\/authorize\/continue\?request=a&amp;b=&quot;&gt;&lt;script&gt;x&lt;\/script&gt;">/);
+  assert.doesNotMatch(html, /<script>/);
+  assert.match(await layout({ title: 'T', body: '', refresh: '/authorize/continue?request=r1', refreshSeconds: 2 }).text(),
+    /<meta http-equiv="refresh" content="2;url=\/authorize\/continue\?request=r1">/);
+});

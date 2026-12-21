@@ -161,7 +161,7 @@ export function layout({ title, body, state = 'quiet', owner = false, ownerLinks
     (ownerLinks === 'recovery' ? '<a href="/owner-recovery">Owner recovery</a>' : '') : '') + '<span>' + BYLINE + '</span></footer>';
   return new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<meta name="color-scheme" content="light">' + ICON_LINKS +
-    (refresh ? '<meta http-equiv="refresh" content="' + refreshSeconds + ';url=' + refresh + '">' : '') + '<title>' + escapeHtml(title) + '</title><style>' + STYLE + '</style></head>' +
+    (refresh ? '<meta http-equiv="refresh" content="' + Math.max(0, Math.floor(Number(refreshSeconds)) || 0) + ';url=' + escapeHtml(refresh) + '">' : '') + '<title>' + escapeHtml(title) + '</title><style>' + STYLE + '</style></head>' +
     '<body>' + top + trace(state, riders) + '<main' + (wide ? ' class="wide"' : '') + '>' + body + '</main>' + foot + '</body></html>',
   { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': CONTENT_SECURITY_POLICY,
     'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' } });
