@@ -1,6 +1,6 @@
 // All ordinary Capy tools pass through the same identity/project/ownership boundary.
 // Callers cannot bypass an owned work item's fence by using the older message/update tool.
-import { capyOperation, configuredCapyTool, failure } from './capytools.mjs';
+import { capyOperation, checkModel, configuredCapyTool, failure, MODEL_CHECKED } from './capytools.mjs';
 import { authorizeCapyOperation, filterCapyResult, projectOperationOffered, ProjectAccessError, restrictedIdentity } from './capy-access.mjs';
 import { OwnershipError, ownershipProofSchema, runOwnedMutation } from './ownership.mjs';
 import { identityEnabled, resolveIdentityEnvironment } from './identities.mjs';
@@ -58,7 +58,15 @@ export function guardedCapyTools(env, tools) {
           if (!fenced && !creates && proof !== undefined) return failure('field_not_permitted');
           const crew = op === 'threads.create' && Object.hasOwn(input, 'captainId');
           if (creates && crew) return failure('ownership_creation_parent_not_supported');
-          const preflight = restrictedIdentity(e) || fenced || creates || crew;
+          // The model is checked before any ownership intent and before the grant is rechecked,
+          // so a sign-in revoked during the catalog read sends nothing.
+          const selectsModel = op === 'threads.create' && Object.hasOwn(input, 'model') && !!e.CAPY_API_KEY;
+          if (selectsModel) {
+            const refused = await checkModel(e, input.model);
+            if (refused) return refused;
+            context = { ...context, [MODEL_CHECKED]: JSON.stringify(input.model) };
+          }
+          const preflight = restrictedIdentity(e) || fenced || creates || crew || selectsModel;
           const checked = preflight ? await authorizeCapyOperation(e, op, input) : { args: input, resources: [] };
           let answer;
           if (creates) {

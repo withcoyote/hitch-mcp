@@ -152,8 +152,10 @@ function modelCatalog(data) {
   default: typeof data.default?.modelId === 'string'
     ? { modelId: data.default.modelId, source: DEFAULT_SOURCES.includes(source) ? source : null } : null };
 }
+// Set by the gateway on the run context once it has checked the requested model itself.
+export const MODEL_CHECKED = Symbol('model checked');
 // Checks a requested model against the catalog this key can run. Nothing is created when it cannot be confirmed.
-async function checkModel(env, selection) {
+export async function checkModel(env, selection) {
   if (!validModel(selection).valid) return failure('invalid_arguments', { reason: 'model_invalid' });
   const answer = await send(env, 'GET', '/api/v1/models');
   if (answer.failed || !Array.isArray(answer.data?.items) || !answer.data.items.every(isModel)) return failure('model_check_unavailable');
@@ -336,7 +338,7 @@ function storage(target) {
 }
 
 // The checks here do not rely on the caller having validated the input against the tool's schema.
-async function call(env, op, schema, input) {
+async function call(env, op, schema, input, context) {
   if (!offered(env, op.name) || !projectOperationOffered(env, op.operation_id)) return failure('tool_not_enabled');
   if (!env.CAPY_API_KEY) return failure('bridge_has_no_capy_key');
   schema = configuredSchema(env, op.operation_id, schema);
@@ -346,7 +348,7 @@ async function call(env, op, schema, input) {
   if (Object.hasOwn(input, 'dock') && !isId(input.dock)) return failure('invalid_arguments');
   if (Object.hasOwn(input, 'device') && (Object.hasOwn(input, 'dock') || !validDevice(input.device).valid)) return failure('invalid_arguments');
   if (op.operation_id === 'threads.create' && Object.hasOwn(input, 'machineSize') && !schema.properties.machineSize.enum.includes(input.machineSize)) return failure('invalid_arguments');
-  if (op.operation_id === 'threads.create' && Object.hasOwn(input, 'model')) {
+  if (op.operation_id === 'threads.create' && Object.hasOwn(input, 'model') && context?.[MODEL_CHECKED] !== JSON.stringify(input.model)) {
     const refused = await checkModel(env, input.model);
     if (refused) return refused;
   }
@@ -420,7 +422,7 @@ export const capyTools = [...EXPOSED_OPERATIONS.map(op => [op, inputSchema(op)])
   inputSchema: schema,
   annotations: { readOnlyHint: op.category === 'read', destructiveHint: op.category !== 'read', openWorldHint: true,
     idempotentHint: op.method === 'GET' || ['threads.create', 'messages.send'].includes(op.operation_id) },
-  run: (env, args) => call(env, op, schema, args),
+  run: (env, args, grant, context) => call(env, op, schema, args, context),
 })), {
   name: 'capy_file_upload',
   description: 'Upload one file given as UTF-8 text or standard base64, at most ' + MAX_UPLOAD + ' bytes decoded. Answers with a fileId only after storage has accepted the bytes; pass it in files on a message, an issue or an issue comment. Never reads local paths or fetches URLs. Permission: write. No automatic retries.',
