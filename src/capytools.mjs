@@ -114,8 +114,8 @@ function automationEditReceipt(data, { automationId, dock }) {
   return typeof id === 'string' && id === automationId && typeof projectId === 'string' && projectId.length > 0 && typeof name === 'string'
     && (typeof description === 'string' || description === null) && typeof enabled === 'boolean' && typeof deleted === 'boolean' ? summary : null;
 }
-// Capy's answers about models and runs are cut down to fixed fields: no billing connection, routing, run thread
-// or failure text. An answer that is not in the expected shape is not passed on.
+// Capy's answers about models and runs are cut down to fixed fields: no billing connection name, run thread or
+// failure text. A model's billing route is reduced to who pays. An answer that is not in the expected shape is not passed on.
 const STATUS = /^[a-z_]{1,32}$/, time = value => typeof value === 'string' ? value : null;
 function dockCatalog({ docks, pools }) {
   if (!Array.isArray(docks) || !docks.every(d => isId(d?.id) && typeof d.name === 'string'
@@ -130,9 +130,19 @@ function dockCatalog({ docks, pools }) {
   if (pools) result.pools = pools.map(({ id, name, dockIds, onlineCount, default: primary }) => ({ id, name, dockIds, onlineCount, default: primary }));
   return result;
 }
+const PAID_BY = { member_seat: 'connected_subscription', member_credential: 'member_key', org_credential: 'organization_key', capy: 'capy_credits' };
+const DEFAULT_SOURCES = ['personal', 'service_user', 'slack', 'linear', 'org', 'platform'];
+const MODEL_FLAGS = ['fast', 'pro', 'ultrafast'];
+const isModel = model => typeof model?.id === 'string' && typeof model.name === 'string' && typeof model.route === 'string'
+  && Array.isArray(model.reasoningModes) && model.reasoningModes.every(mode => typeof mode === 'string' && STATUS.test(mode))
+  && MODEL_FLAGS.every(flag => typeof model[flag] === 'boolean');
 function modelCatalog(data) {
-  if (!Array.isArray(data.items) || !data.items.every(model => typeof model?.id === 'string' && typeof model.name === 'string')) return null;
-  return { items: data.items.map(({ id, name }) => ({ id, name })), default: typeof data.default?.modelId === 'string' ? { modelId: data.default.modelId } : null };
+  if (!Array.isArray(data.items) || !data.items.every(isModel)) return null;
+  const source = data.default?.source;
+  return { items: data.items.map(({ id, name, route, reasoningModes, fast, pro, ultrafast }) =>
+    ({ id, name, paidBy: PAID_BY[route] ?? 'unknown', reasoningModes: [...reasoningModes], modes: { fast, pro, ultrafast } })),
+  default: typeof data.default?.modelId === 'string'
+    ? { modelId: data.default.modelId, source: DEFAULT_SOURCES.includes(source) ? source : null } : null };
 }
 const isRun = (run, automationId) => typeof run?.id === 'string' && run.automationId === automationId && typeof run.status === 'string' && STATUS.test(run.status);
 const runSummary = ({ id, automationId, status, startedAt, completedAt, createdAt }) =>
@@ -142,7 +152,7 @@ const cancelReceipt = (data, { automationId, runId }) => isRun(data, automationI
 // Keep catalog order, narrower inputs and result filters here. Take only route metadata
 // and permissions from the contract so new upstream fields cannot broaden these tools.
 const CURRENT_OPERATIONS = [
-  { operation_id: 'models.list', description: 'List the IDs and names of models available to this Capy connection, and the ID of its default model',
+  { operation_id: 'models.list', description: 'List the models available to this Capy connection: ID, name, who pays (connected_subscription, member_key, organization_key or capy_credits; the connection’s own name is not shown), supported reasoning modes and fast, pro and ultrafast support, plus the default model and which default supplied it',
     parameters: [], selectResult: modelCatalog },
   { operation_id: 'reviews.pull', description: 'Read existing Capy review rounds and findings for a GitHub pull request, without starting a review',
     parameters: [

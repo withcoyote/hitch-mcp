@@ -22,8 +22,11 @@ const row = (start = WINDOW.from, width = DAY, multiple = 1) => ({ start, end: n
   dimensions: {}, ...values(multiple), referenceDollars: { connectedSubscription: 6, byok: 7 }, tokens: tokens() });
 const page = (url, items = [row()], cursor = null) => ({ currency: 'USD', from: url.searchParams.get('from'),
   to: url.searchParams.get('to'), granularity: url.searchParams.get('granularity'), groupBy: [], items, cursor });
-const balance = () => ({ currency: 'USD', remainingDollars: -12.34, unlimited: false,
-  periodStart: '2026-11-20T00:00:00.000Z', periodEnd: '2026-12-20T00:00:00.000Z' });
+const balance = () => ({ organization: { id: 'org_private_id', name: 'private_org_name' }, currency: 'USD',
+  grantedDollars: 100, usedDollars: 112.34, remainingDollars: -12.34, unlimited: false, resetsAt: '2026-12-20T00:00:00.000Z',
+  periodStart: '2026-11-20T00:00:00.000Z', periodEnd: '2026-12-20T00:00:00.000Z', included: [] });
+const allowance = (feature, unit, granted, used, resetsAt = '2026-12-20T00:00:00.000Z') =>
+  ({ feature, unit, granted, used, remaining: granted - used, resetsAt });
 function setup(t, configured, handler) {
   const env = { ...envFor(configured), DB: database() }, sent = [], clock = { now: NOW };
   t.after(() => env.DB.raw.close());
@@ -252,8 +255,10 @@ test('fleet balance preserves negative credit and actual period but exposes no p
   assert.equal(data.balance.periodStart, balance().periodStart);
   assert.equal(data.balance.periodEnd, balance().periodEnd);
   assert.equal(data.currency, 'USD');
-  assert.equal(data.unknownCounters.includedMachineMinutes, null);
+  assert.equal(data.included.machineMinutes.status, 'not_reported');
+  assert.equal(data.included.machineMinutes.remaining, null);
   assert.equal(JSON.stringify(data).includes('private_payment'), false);
+  assert.equal(JSON.stringify(data).includes('private_org'), false);
   assert.equal(data.autoReload, undefined);
   assert.equal(w.sent[0].url.pathname, '/api/v1/usage/balance');
   assert.equal(w.sent[0].url.search, '');
@@ -265,8 +270,116 @@ test('unlimited or absent credit never becomes an unlimited compute or model all
   assert.equal(data.balance.unlimited, true);
   assert.equal(data.balance.remainingDollars, null);
   assert.equal(data.balance.periodStart, null);
-  assert.equal(data.unknownCounters.remainingMachineMinutes, null);
+  assert.equal(data.included.machineMinutes.remaining, null);
+  assert.equal(data.included.reviewCredits.remaining, null);
   assert.equal(data.unknownCounters.connectedModelSubscriptionRemaining, null);
+});
+
+test('balance reports dollar grant, use and reset, and included machine minutes and review credits as Capy lists them', async t => {
+  const w = setup(t, undefined, () => Response.json({ ...balance(), included: [
+    allowance('machine_minutes', 'minutes', 6000, 1250.5), allowance('review_credits', 'credits', 40, 40, null)] }));
+  const data = (await w.call('capy_usage_balance', {})).structuredContent;
+  assert.deepEqual(data.balance, { remainingDollars: -12.34, grantedDollars: 100, usedDollars: 112.34, unlimited: false,
+    resetsAt: '2026-12-20T00:00:00.000Z', periodStart: '2026-11-20T00:00:00.000Z', periodEnd: '2026-12-20T00:00:00.000Z' });
+  assert.deepEqual(data.included.machineMinutes, { status: 'reported', unit: 'minutes', granted: 6000, used: 1250.5,
+    remaining: 4749.5, resetsAt: '2026-12-20T00:00:00.000Z' });
+  assert.deepEqual(data.included.reviewCredits, { status: 'reported', unit: 'credits', granted: 40, used: 40, remaining: 0, resetsAt: null });
+  assert.equal(data.included.unrecognizedFeatures, undefined);
+  assert.deepEqual(data.connectedModelSubscriptions, { status: 'unknown', allowance: null, remaining: null, reason: data.unknownCounters.reason });
+  assert.equal(data.unknownCounters.includedMachineMinutes, undefined);
+});
+
+test('an allowance Capy does not list is not reported rather than zero, and unknown features are named only', async t => {
+  const w = setup(t, undefined, () => Response.json({ ...balance(), included: [allowance('machine_minutes', 'minutes', 10, 2),
+    allowance('future_feature', 'widgets', 5, 1)] }));
+  const data = (await w.call('capy_usage_balance', {})).structuredContent;
+  assert.equal(data.included.machineMinutes.status, 'reported');
+  assert.deepEqual(Object.entries(data.included.reviewCredits).filter(([key]) => key !== 'reason'),
+    [['status', 'not_reported'], ['unit', 'credits'], ['granted', null], ['used', null], ['remaining', null], ['resetsAt', null]]);
+  assert.match(data.included.reviewCredits.reason, /Not treated as zero/);
+  assert.deepEqual(data.included.unrecognizedFeatures, ['future_feature']);
+  assert.equal(JSON.stringify(data).includes('widgets'), false);
+});
+
+test('malformed or duplicated included allowances are refused', async t => {
+  const w = setup(t);
+  for (const included of [null, [allowance('machine_minutes', 'credits', 1, 0)], [allowance('machine_minutes', 'minutes', 2, 1), allowance('machine_minutes', 'minutes', 2, 1)],
+    [{ ...allowance('review_credits', 'credits', 1, 0), used: '0' }], [{ ...allowance('review_credits', 'credits', 1, 0), resetsAt: 'tomorrow' }],
+    [(({ resetsAt, ...rest }) => rest)(allowance('review_credits', 'credits', 1, 0))], [{ feature: 'Private Feature!' }]]) {
+    t.mock.method(globalThis, 'fetch', async () => Response.json({ ...balance(), included }));
+    assert.equal(error(await w.call('capy_usage_balance', {})).code, 'usage_unverifiable_response', JSON.stringify(included));
+  }
+  for (const missing of ['grantedDollars', 'usedDollars', 'resetsAt']) {
+    t.mock.method(globalThis, 'fetch', async () => { const data = balance(); delete data[missing]; return Response.json(data); });
+    assert.equal(error(await w.call('capy_usage_balance', {})).code, 'usage_unverifiable_response', missing);
+  }
+});
+
+const groupedRow = (dimensions, start = WINDOW.from, multiple = 1) => ({ ...row(start, DAY, multiple), dimensions });
+const model = { itemType: 'llm', itemId: 'model_a', model: 'model_a', label: 'Model A' };
+const machine = { itemType: 'machine', itemId: 'medium', model: null, label: 'Medium machine' };
+
+test('grouped series splits by model and machine size, totals each group, and sends the grouping in scope', async t => {
+  const w = setup(t, scope(['p_1']), ({ url }) => Response.json({ ...page(url, [groupedRow(model), groupedRow(machine, WINDOW.from, 3),
+    groupedRow(model, '2026-12-02T00:00:00.000Z', 2)]), groupBy: ['item'] }));
+  const data = (await w.call('capy_usage_series', { ...WINDOW, groupBy: ['item'] })).structuredContent;
+  assert.deepEqual(w.sent[0].url.searchParams.getAll('groupBy'), ['item']);
+  assert.deepEqual(w.sent[0].url.searchParams.getAll('projectIds'), ['p_1']);
+  assert.deepEqual(data.groupBy, ['item']);
+  assert.deepEqual(data.items[1].dimensions, machine);
+  assert.deepEqual(data.groups.map(group => [group.dimensions.itemId, group.buckets, group.dollars.billedDollars, group.tokens.inputTokens]),
+    [['model_a', 2, 15, 16], ['medium', 1, 15, 8]]);
+  assert.equal(data.totals.dollars.billedDollars, 30);
+  assert.equal(data.coverage.complete, true);
+});
+
+test('thread breakdown can be narrowed to named threads and keeps unreadable threads combined as private', async t => {
+  const w = setup(t, scope(['p_1']), ({ url }) => Response.json({ ...page(url, [groupedRow({ threadId: 'jam_one', ...model }),
+    groupedRow({ threadId: 'private', ...model }), groupedRow({ threadId: null, ...machine })]), groupBy: ['item', 'thread'] }));
+  const data = (await w.call('capy_usage_series', { ...WINDOW, groupBy: ['item', 'thread'], threadIds: ['jam_two', 'jam_one'] })).structuredContent;
+  const query = w.sent[0].url.searchParams;
+  assert.deepEqual(query.getAll('groupBy'), ['thread', 'item']);
+  assert.deepEqual(query.getAll('threadIds'), ['jam_one', 'jam_two']);
+  assert.deepEqual(query.getAll('projectIds'), ['p_1']);
+  assert.deepEqual(data.threadIds, ['jam_one', 'jam_two']);
+  assert.deepEqual(data.groups.map(group => group.dimensions.threadId).sort(), ['jam_one', 'private', null].sort());
+  assert.equal(data.coverage.privateThreadsCombined, true);
+});
+
+test('grouping and thread filters are validated, cannot split by user, and separate cache entries', async t => {
+  const w = setup(t, scope(['p_1']), ({ url }) => Response.json({ ...page(url, []), groupBy: url.searchParams.getAll('groupBy') }));
+  for (const args of [{ groupBy: ['user'] }, { groupBy: 'item' }, { groupBy: [] }, { groupBy: ['item', 'item'] },
+    { threadIds: [] }, { threadIds: ['../x'] }, { threadIds: 'jam_one' }, { threadIds: Array.from({ length: 17 }, (_, i) => 'jam_' + i) }])
+    assert.equal(error(await w.call('capy_usage_series', { ...WINDOW, ...args })).code, 'invalid_arguments', JSON.stringify(args));
+  assert.equal(error(await w.call('capy_usage_overview', { ...WINDOW, groupBy: ['item'] })).code, 'invalid_arguments');
+  assert.equal(w.sent.length, 0);
+  await w.call('capy_usage_series', WINDOW);
+  await w.call('capy_usage_series', { ...WINDOW, groupBy: ['item'] });
+  await w.call('capy_usage_series', { ...WINDOW, groupBy: ['item'], threadIds: ['jam_one'] });
+  assert.equal(w.sent.length, 3);
+});
+
+test('grouped rows with foreign dimensions, mismatched grouping, or a repeated group in a bucket are refused', async t => {
+  const w = setup(t, scope(['p_1']));
+  for (const items of [[groupedRow({ ...model, userId: 'private_other_user' })], [groupedRow({ ...model, itemType: 'gpu' })],
+    [groupedRow({ ...machine, model: 'model_a' })], [groupedRow(model), groupedRow(model)],
+    [groupedRow(model, '2026-12-02T00:00:00.000Z'), groupedRow(machine)], [groupedRow({ ...model, label: 'x\u0000' })]]) {
+    t.mock.method(globalThis, 'fetch', async address => Response.json({ ...page(new URL(address), items), groupBy: ['item'] }));
+    const result = await w.call('capy_usage_series', { ...WINDOW, groupBy: ['item'] });
+    assert.equal(error(result).code, 'usage_unverifiable_response', JSON.stringify(items));
+    assert.equal(JSON.stringify(result).includes('private_other_user'), false);
+  }
+  t.mock.method(globalThis, 'fetch', async address => Response.json({ ...page(new URL(address), [groupedRow(model)]), groupBy: ['thread'] }));
+  assert.equal(error(await w.call('capy_usage_series', { ...WINDOW, groupBy: ['item'] })).code, 'usage_unverifiable_response');
+});
+
+test('incomplete grouped pagination reports partial group totals only', async t => {
+  const w = setup(t, scope(['p_1']), ({ url }, n) => Response.json({ ...page(url,
+    [groupedRow(model, new Date(Date.parse(WINDOW.from) + (n - 1) * DAY).toISOString())], n + ':next'), groupBy: ['item'] }));
+  const data = (await w.call('capy_usage_series', { ...WINDOW, groupBy: ['item'] })).structuredContent;
+  assert.equal(data.coverage.complete, false);
+  assert.equal(data.groups, null);
+  assert.equal(data.partialGroups[0].buckets, USAGE_LIMITS.pages);
 });
 
 test('documented non-finite quantities stay unknown rather than becoming zero or estimates', async t => {

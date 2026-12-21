@@ -1,22 +1,29 @@
 // Optional resource awareness. Authorization is the authenticated bridge connection plus
 // operator configuration, never a Captain name, worker label, or caller-supplied filter.
-// Contract: https://docs.capy.ai/api-reference/usage/get-usage-series (2026-12-07).
+// Contract: https://docs.capy.ai/api-reference/usage/get-usage-series, get-usage-balance (2026-12-18).
 import { boundedText, canonical, sha256hex } from './crypto.mjs';
 
 const ORIGIN = 'https://api.capy.ai';
-export const USAGE_LIMITS = Object.freeze({ days: 31, projects: 16, pageSize: 200, pages: 4,
+export const USAGE_LIMITS = Object.freeze({ days: 31, projects: 16, threads: 16, pageSize: 200, pages: 4,
   rows: 800, responseBytes: 524_288, timeoutMs: 20_000, cacheMs: 60_000, cacheEntries: 32, inFlight: 4 });
 const DAY = 86_400_000, HOUR = 3_600_000, ID = /^[A-Za-z0-9_-]{1,191}$/;
 const MONEY = ['llmDollars', 'imageDollars', 'vmDollars', 'standaloneTokenFeeDollars', 'billedDollars'];
 const TOKENS = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'];
 const REFERENCE = ['connectedSubscription', 'byok'];
+// Grouping a caller may ask for. Per-user splits are deliberately not offered, as in the overview.
+const GROUPS = ['thread', 'item'], ITEM_TYPES = ['llm', 'review', 'machine', 'image'];
+const DIMENSIONS = { thread: ['threadId'], item: ['itemType', 'itemId', 'model', 'label'] };
+const INCLUDED = { machineMinutes: ['machine_minutes', 'minutes'], reviewCredits: ['review_credits', 'credits'] };
+const SUBSCRIPTIONS = 'Capy\u2019s API does not report quotas or remaining capacity of connected model subscriptions (for example a Claude or ChatGPT seat). Unknown, not zero or unlimited.';
 const NONFINITE = new Set(['Infinity', '-Infinity', 'NaN']);
 const cache = new Map(), inFlight = new Map();
-const unknownCounters = () => ({ includedMachineMinutes: null, consumedMachineMinutes: null,
+const unknownCounters = kind => kind === 'balance' ? { connectedModelSubscriptionAllowance: null,
+  connectedModelSubscriptionRemaining: null, reservedResources: null, reason: SUBSCRIPTIONS } : {
+  includedMachineMinutes: null, consumedMachineMinutes: null,
   remainingMachineMinutes: null, includedReviewCredits: null, consumedReviewCredits: null,
   remainingReviewCredits: null, connectedModelSubscriptionAllowance: null,
   connectedModelSubscriptionRemaining: null, reservedResources: null,
-  reason: 'These counters are not supplied by the reviewed Capy usage API. Dollars and tokens are not converted into included allowances.' });
+  reason: 'Usage windows report dollars and tokens only, and are not converted into included allowances. Included machine minutes and review credits come from capy_usage_balance, which needs fleet scope. ' + SUBSCRIPTIONS };
 const response = data => ({ content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data });
 const failure = (code, details = {}) => ({ ...response({ error: { code, ...details }, usageAvailable: false,
   advisoryOnly: true, unknownCounters: unknownCounters() }), isError: true });
@@ -53,9 +60,15 @@ function instant(value) {
 
 function requestFor(kind, input, now) {
   if (!object(input)) refuse('invalid_arguments');
-  const permitted = kind === 'balance' ? [] : kind === 'series' ? ['from', 'to', 'granularity'] : ['from', 'to'];
+  const permitted = kind === 'balance' ? [] : kind === 'series' ? ['from', 'to', 'granularity', 'groupBy', 'threadIds'] : ['from', 'to'];
   if (Object.keys(input).some(key => !permitted.includes(key))) refuse('invalid_arguments');
   if (kind === 'balance') return { identity: {}, window: null };
+  const groupBy = Object.hasOwn(input, 'groupBy') ? input.groupBy : [], threadIds = Object.hasOwn(input, 'threadIds') ? input.threadIds : [];
+  if (!Array.isArray(groupBy) || groupBy.some(group => !GROUPS.includes(group)) || new Set(groupBy).size !== groupBy.length
+    || (Object.hasOwn(input, 'groupBy') && groupBy.length === 0)) refuse('invalid_arguments');
+  if (!Array.isArray(threadIds) || threadIds.length > USAGE_LIMITS.threads || threadIds.some(id => typeof id !== 'string' || !ID.test(id))
+    || new Set(threadIds).size !== threadIds.length || (Object.hasOwn(input, 'threadIds') && threadIds.length === 0)) refuse('invalid_arguments');
+  const filters = { groupBy: GROUPS.filter(group => groupBy.includes(group)), threadIds: [...threadIds].sort() };
   const supplied = Object.hasOwn(input, 'from') || Object.hasOwn(input, 'to');
   let from, to;
   if (supplied) {
@@ -70,12 +83,12 @@ function requestFor(kind, input, now) {
   if (from.ms >= to.ms || to.ms - from.ms > USAGE_LIMITS.days * DAY || to.ms > now) refuse('invalid_usage_window');
   const granularity = input.granularity ?? 'day';
   if (!['day', 'hour'].includes(granularity)) refuse('invalid_arguments');
-  return { granularity, fromMs: from.ms, toMs: to.ms,
+  return { granularity, fromMs: from.ms, toMs: to.ms, ...filters,
     window: { from: from.text, to: to.text, timezone: 'UTC',
       basis: supplied ? 'requested_window' : 'utc_calendar_month_to_date', subscriptionBillingPeriod: false },
     // A default-window cache hit returns its original, explicitly reported end time for up to 60s.
-    identity: supplied ? { from: from.text, to: to.text, granularity }
-      : { month: from.text, granularity, defaultWindow: true } };
+    identity: { ...(supplied ? { from: from.text, to: to.text, granularity }
+      : { month: from.text, granularity, defaultWindow: true }), ...filters } };
 }
 
 function quantity(value, integer = false) {
@@ -97,32 +110,86 @@ function overviewReport(data, request) {
   return { totals: { dollars: quantities(data.totals, [...MONEY, 'totalDollars']), tokens: quantities(data.tokens, TOKENS, true) },
     coverage: { complete: true, kind: 'reported_aggregate', recentDataMayChange: true } };
 }
+const timestamp = value => {
+  if (value === null) return null;
+  return instant(value)?.text ?? refuse('usage_unverifiable_response');
+};
+const dollars = (data, key) => {
+  if (!Object.hasOwn(data, key)) refuse('usage_unverifiable_response');
+  return data[key] === null ? null : quantity(data[key]);
+};
+// Capy lists an included allowance only while its grant is positive, so an absent feature is reported as not
+// reported, never as zero remaining.
+function includedAllowances(entries) {
+  if (!Array.isArray(entries) || entries.length > 16) refuse('usage_unverifiable_response');
+  const known = Object.values(INCLUDED).map(([feature]) => feature), unrecognized = [];
+  for (const entry of entries) {
+    if (!object(entry) || typeof entry.feature !== 'string' || !/^[a-z_]{1,64}$/.test(entry.feature)) refuse('usage_unverifiable_response');
+    if (!known.includes(entry.feature)) unrecognized.push(entry.feature);
+  }
+  const included = Object.fromEntries(Object.entries(INCLUDED).map(([name, [feature, unit]]) => {
+    const found = entries.filter(entry => entry.feature === feature);
+    if (found.length > 1) refuse('usage_unverifiable_response');
+    if (!found.length) return [name, { status: 'not_reported', unit, granted: null, used: null, remaining: null, resetsAt: null,
+      reason: 'Capy lists an included allowance only while its grant in the current period is positive, and none was listed. Not treated as zero.' }];
+    const [entry] = found;
+    if (entry.unit !== unit) refuse('usage_unverifiable_response');
+    const counts = quantities(entry, ['granted', 'used', 'remaining']);
+    return [name, { status: 'reported', unit, ...counts, resetsAt: Object.hasOwn(entry, 'resetsAt') ? timestamp(entry.resetsAt) : refuse('usage_unverifiable_response') }];
+  }));
+  return { ...included, ...(unrecognized.length ? { unrecognizedFeatures: [...new Set(unrecognized)].sort() } : {}) };
+}
 function creditBalance(data) {
   if (!object(data) || data.currency !== 'USD' || typeof data.unlimited !== 'boolean') refuse('usage_unverifiable_response');
   const period = {};
-  for (const key of ['periodStart', 'periodEnd']) {
-    if (data[key] !== null && !instant(data[key])) refuse('usage_unverifiable_response');
-    period[key] = data[key] === null ? null : instant(data[key]).text;
+  for (const key of ['periodStart', 'periodEnd', 'resetsAt']) {
+    if (!Object.hasOwn(data, key)) refuse('usage_unverifiable_response');
+    period[key] = timestamp(data[key]);
   }
   if (period.periodStart && period.periodEnd && period.periodStart >= period.periodEnd) refuse('usage_unverifiable_response');
-  return { balance: { remainingDollars: data.remainingDollars === null ? null : quantity(data.remainingDollars),
-    unlimited: data.unlimited, ...period },
-    meaning: 'Spendable plan and purchased credit valued in USD, not a cash balance. The unlimited flag applies only to this credit balance; it does not establish unlimited machine, review, or model-subscription capacity.' };
+  return { balance: { remainingDollars: dollars(data, 'remainingDollars'), grantedDollars: dollars(data, 'grantedDollars'),
+    usedDollars: dollars(data, 'usedDollars'), unlimited: data.unlimited, ...period },
+    included: includedAllowances(data.included),
+    connectedModelSubscriptions: { status: 'unknown', allowance: null, remaining: null, reason: SUBSCRIPTIONS },
+    meaning: 'Spendable plan and purchased credit valued in USD, not a cash balance; dollar fields are null when the organization has no credit balance or an unlimited grant. The unlimited flag applies only to this credit balance; it does not establish unlimited machine, review, or model-subscription capacity. Included allowances are reported by Capy separately from dollars.' };
+}
+
+function dimensionsOf(value, groupBy) {
+  const permitted = groupBy.flatMap(group => DIMENSIONS[group]);
+  if (!object(value) || Object.keys(value).some(key => !permitted.includes(key))) refuse('usage_unverifiable_response');
+  const text = (key, max, pattern) => {
+    const field = value[key] ?? null;
+    if (field !== null && (typeof field !== 'string' || field.length < 1 || field.length > max || /[\x00-\x1f\x7f]/.test(field)
+      || (pattern && !pattern.test(field)))) refuse('usage_unverifiable_response');
+    return field;
+  };
+  const dimensions = {};
+  if (groupBy.includes('thread')) dimensions.threadId = text('threadId', 191, ID);
+  if (groupBy.includes('item')) {
+    const itemType = text('itemType', 16);
+    if (itemType !== null && !ITEM_TYPES.includes(itemType)) refuse('usage_unverifiable_response');
+    Object.assign(dimensions, { itemType, itemId: text('itemId', 191), model: text('model', 191), label: text('label', 200) });
+    if (dimensions.model !== null && itemType !== 'llm') refuse('usage_unverifiable_response');
+  }
+  return dimensions;
 }
 
 function seriesPage(data, request) {
   matchingWindow(data, request);
   if (data.currency !== 'USD' || data.granularity !== request.granularity || !Array.isArray(data.groupBy)
-    || data.groupBy.length !== 0 || !Array.isArray(data.items) || data.items.length > USAGE_LIMITS.pageSize
+    || data.groupBy.length !== request.groupBy.length || !request.groupBy.every(group => data.groupBy.includes(group))
+    || !Array.isArray(data.items) || data.items.length > USAGE_LIMITS.pageSize
     || (data.cursor !== null && (typeof data.cursor !== 'string' || data.cursor.length > 2048
       || !/^\d{1,15}:[^\x00-\x1f\x7f]+$/.test(data.cursor)))) refuse('usage_unverifiable_response');
   const width = request.granularity === 'hour' ? HOUR : DAY;
   const items = data.items.map(row => {
     const start = instant(row?.start), end = instant(row?.end);
     if (!object(row) || !start || !end || start.ms >= end.ms || end.ms - start.ms > width
-      || start.ms >= request.toMs || end.ms <= request.fromMs || !object(row.dimensions)
-      || Object.keys(row.dimensions).length !== 0) refuse('usage_unverifiable_response');
-    return { start: start.text, end: end.text, dollars: quantities(row, MONEY),
+      || start.ms >= request.toMs || end.ms <= request.fromMs) refuse('usage_unverifiable_response');
+    return { start: start.text, end: end.text,
+      ...(request.groupBy.length ? { dimensions: dimensionsOf(row.dimensions, request.groupBy) }
+        : object(row.dimensions) && Object.keys(row.dimensions).length === 0 ? {} : refuse('usage_unverifiable_response')),
+      dollars: quantities(row, MONEY),
       referenceDollars: quantities(row.referenceDollars, REFERENCE), tokens: quantities(row.tokens, TOKENS, true) };
   });
   return { items, cursor: data.cursor };
@@ -206,15 +273,25 @@ async function readSeries(env, context, request, signal) {
   const query = new URLSearchParams({ from: request.window.from, to: request.window.to,
     granularity: request.granularity, limit: String(USAGE_LIMITS.pageSize) });
   for (const id of context.scope.projectIds ?? []) query.append('projectIds', id);
-  const rows = [], cursors = new Set();
-  let pages = 0, complete = false, reason = 'page_limit', previousEnd = null;
+  for (const group of request.groupBy) query.append('groupBy', group);
+  for (const id of request.threadIds) query.append('threadIds', id);
+  const rows = [], cursors = new Set(), seen = new Set(), grouped = request.groupBy.length > 0;
+  let pages = 0, complete = false, reason = 'page_limit', previousEnd = null, previousStart = null;
   while (pages < USAGE_LIMITS.pages && rows.length < USAGE_LIMITS.rows) {
     const page = seriesPage(await get(env, context, '/api/v1/usage/series', query, signal), request);
     pages++;
     for (const row of page.items) {
-      // Ungrouped buckets must not repeat or overlap across pages: otherwise summing would overstate usage.
-      if (previousEnd !== null && row.start < previousEnd) refuse('usage_unverifiable_response');
-      previousEnd = row.end;
+      // Buckets must not repeat or overlap across pages: otherwise summing would overstate usage. Grouped rows
+      // share a bucket, so each bucket and group may appear once, in bucket order.
+      if (grouped) {
+        const key = canonical([row.start, row.dimensions]);
+        if ((previousStart !== null && row.start < previousStart) || seen.has(key)) refuse('usage_unverifiable_response');
+        seen.add(key);
+        previousStart = row.start;
+      } else {
+        if (previousEnd !== null && row.start < previousEnd) refuse('usage_unverifiable_response');
+        previousEnd = row.end;
+      }
       rows.push(row);
     }
     if (page.cursor === null) { complete = true; reason = null; break; }
@@ -224,10 +301,27 @@ async function readSeries(env, context, request, signal) {
     query.set('cursor', page.cursor);
     if (rows.length >= USAGE_LIMITS.rows) reason = 'row_limit';
   }
-  const aggregate = sums(rows);
+  const aggregate = sums(rows), groups = grouped ? groupTotals(rows) : null;
   return { items: rows, totals: complete ? aggregate : null, ...(complete ? {} : { partialTotals: aggregate }),
+    ...(grouped ? { groupBy: request.groupBy, ...(complete ? { groups } : { groups: null, partialGroups: groups }) } : {}),
+    ...(request.threadIds.length ? { threadIds: request.threadIds } : {}),
     coverage: { complete, reason, rows: rows.length, pages, recentDataMayChange: true,
-      omittedZeroBuckets: true, referenceDollarsAreNotBilledDollars: true } };
+      omittedZeroBuckets: true, referenceDollarsAreNotBilledDollars: true,
+      ...(request.groupBy.includes('thread') ? { privateThreadsCombined: true } : {}) } };
+}
+
+// Window totals per reported group, largest billed amount first. A thread Capy reports as `private` is one this
+// key cannot read; it is kept as one combined group, never resolved.
+function groupTotals(rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    const key = canonical(row.dimensions);
+    if (!groups.has(key)) groups.set(key, { dimensions: row.dimensions, rows: [] });
+    groups.get(key).rows.push(row);
+  }
+  const billed = group => group.dollars.billedDollars ?? -Infinity;
+  return [...groups.values()].map(({ dimensions, rows: members }) => ({ dimensions, buckets: members.length, ...sums(members) }))
+    .sort((a, b) => billed(b) - billed(a));
 }
 
 async function collect(env, context, kind, request, signal) {
@@ -247,7 +341,7 @@ async function collect(env, context, kind, request, signal) {
   }
   return { ...data, currency: 'USD', scope: { ...context.scope, access: 'also_limited_by_upstream_principal' },
     ...(request.window ? { window: request.window } : {}), source: { endpoint, retrievedAt: new Date(Date.now()).toISOString() },
-    advisoryOnly: true, unknownCounters: unknownCounters() };
+    advisoryOnly: true, unknownCounters: unknownCounters(kind) };
 }
 
 async function run(env, args, grant, kind) {
@@ -291,13 +385,17 @@ export function usageTools(env) {
   if (!scope) return [];
   return [
     { name: 'capy_usage_overview', kind: 'overview',
-      description: 'Read reported USD and token usage for this bridge’s configured scope. Up to 31 days; omitted dates mean UTC calendar month to date, not the subscription billing period. Included machine-minute, review-credit, and model-subscription counters remain unknown. Advisory only.',
+      description: 'Read reported USD and token usage for this bridge’s configured scope. Up to 31 days; omitted dates mean UTC calendar month to date, not the subscription billing period. Included machine minutes and review credits come from capy_usage_balance (fleet scope only); model-subscription quotas are not reported by Capy and stay unknown. Advisory only.',
       inputSchema: schema({ from: UTC_DATE, to: UTC_DATE }) },
     { name: 'capy_usage_series', kind: 'series',
-      description: 'Read daily or hourly UTC usage buckets for this bridge’s configured scope, up to 31 days and 800 rows. Filters cannot widen scope. Reports incomplete pagination explicitly; reference dollar values are distinct from billed dollars. Advisory only.',
-      inputSchema: schema({ from: UTC_DATE, to: UTC_DATE, granularity: { type: 'string', enum: ['day', 'hour'] } }) },
+      description: 'Read daily or hourly UTC usage buckets for this bridge’s configured scope, up to 31 days and 800 rows. groupBy item splits by model, machine size, review and image endpoint; groupBy thread splits by thread, with threads this key cannot read combined as private. Window totals per group are returned with the rows. Filters only narrow scope. Reports incomplete pagination explicitly; reference dollar values are distinct from billed dollars. Advisory only.',
+      inputSchema: schema({ from: UTC_DATE, to: UTC_DATE, granularity: { type: 'string', enum: ['day', 'hour'] },
+        groupBy: { type: 'array', minItems: 1, maxItems: GROUPS.length, uniqueItems: true, items: { type: 'string', enum: GROUPS },
+          description: 'item: model (llm), machine size (machine), review, image endpoint. thread: thread id; subagent spend counts toward its thread.' },
+        threadIds: { type: 'array', minItems: 1, maxItems: USAGE_LIMITS.threads, uniqueItems: true, items: { type: 'string', pattern: ID.source },
+          description: 'Only these threads and their subagents, within the configured scope. Threads this key cannot read match nothing.' } }) },
     ...(scope.mode === 'fleet' ? [{ name: 'capy_usage_balance', kind: 'balance',
-      description: 'Read the organization’s spendable plan and purchased credit in USD and reported subscription period. Fleet scope only; an unlimited balance does not establish unlimited compute, review, or model allowances. Changes no billing settings.',
+      description: 'Read the organization’s plan and purchased credit in USD (granted, used, remaining), the subscription period and reset time, and included machine minutes and review credits (granted, used, remaining, reset). An allowance Capy does not list is reported as not_reported, never zero; connected model-subscription quotas are unknown. Fleet scope only; an unlimited balance does not establish unlimited compute, review, or model allowances. Changes no billing settings.',
       inputSchema: schema() }] : []),
   ].map(({ kind, ...tool }) => ({ ...tool, annotations: { ...ANNOTATIONS }, run: (environment, args, grant) => run(environment, args, grant, kind) }));
 }

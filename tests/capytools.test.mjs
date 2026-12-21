@@ -81,11 +81,14 @@ test('reads the model catalog and an existing pull request review without starti
   let modelCatalog = { items: [model], default: { modelId: 'model_example', source: 'platform', skipped: [{ source: 'personal' }] } };
   const review = { threadId: 'jam_review', reviewedHeadSha: null, currentRequestId: 'req_existing', rounds: [], findings: [] };
   w.answer = request => Response.json(request.path.endsWith('/models') ? modelCatalog : review);
-  const catalog = { items: [{ id: 'model_example', name: 'Example' }], default: { modelId: 'model_example' } };
+  const catalog = { items: [{ id: 'model_example', name: 'Example', paidBy: 'connected_subscription', reasoningModes: ['low'],
+    modes: { fast: false, pro: false, ultrafast: false } }], default: { modelId: 'model_example', source: 'platform' } };
   const models = await w.tool('capy_models_list');
   assert.deepEqual(models.result.structuredContent, catalog);
   assert.deepEqual(JSON.parse(models.result.content[0].text), catalog);
-  for (const malformed of [{ items: null }, { items: [{ ...model, name: null }] }, { items: [{ name: 'no id' }] }]) {
+  assert.equal(JSON.stringify(models.result).includes('private connection name'), false);
+  for (const malformed of [{ items: null }, { items: [{ ...model, name: null }] }, { items: [{ name: 'no id' }] },
+    { items: [{ ...model, reasoningModes: 'low' }] }, { items: [{ ...model, fast: 'yes' }] }, { items: [{ ...model, route: undefined }] }]) {
     modelCatalog = malformed;
     assert.deepEqual(error(await w.tool('capy_models_list')), { code: 'unverifiable_answer' });
   }
@@ -97,10 +100,23 @@ test('reads the model catalog and an existing pull request review without starti
     assert.equal(error(await w.tool('capy_review_pull', invalid)).code, 'invalid_arguments');
   }
   assert.deepEqual(w.sent.map(request => [request.method, request.path, request.search, request.headers.Authorization]), [
-    ...Array(4).fill(['GET', '/api/v1/models', '', 'Bearer capy_test']),
+    ...Array(7).fill(['GET', '/api/v1/models', '', 'Bearer capy_test']),
     ['GET', '/api/v1/reviews/pulls', '?repo=owner%2Frepo&prNumber=42', 'Bearer capy_test'],
     ['GET', '/api/v1/reviews/pulls', '?repo=owner%2Frepo&prNumber=42', 'Bearer capy_test'],
   ]);
+});
+
+test('the model catalog names who pays for each route and keeps unknown routes and default sources explicit', async t => {
+  const w = await bridge(t);
+  const model = (id, route, extra = {}) => ({ id, name: id, billing: 'private ' + id, route, reasoningModes: ['none', 'high'], fast: true, pro: false, ultrafast: false, ...extra });
+  w.answer = () => Response.json({ items: [model('a', 'capy'), model('b', 'org_credential'), model('c', 'member_credential'),
+    model('d', 'member_seat', { reasoningModes: [], pro: true }), model('e', 'future_route')], default: { modelId: 'a', source: 'future_source', skipped: [] } });
+  const { items, default: fallback } = (await w.tool('capy_models_list')).result.structuredContent;
+  assert.deepEqual(items.map(item => [item.id, item.paidBy]), [['a', 'capy_credits'], ['b', 'organization_key'], ['c', 'member_key'],
+    ['d', 'connected_subscription'], ['e', 'unknown']]);
+  assert.deepEqual(items[3].reasoningModes, []);
+  assert.deepEqual(items[3].modes, { fast: true, pro: true, ultrafast: false });
+  assert.deepEqual(fallback, { modelId: 'a', source: null });
 });
 
 test('dock discovery is opt-in and returns only placement metadata', async t => {
