@@ -17,30 +17,22 @@ export async function register(request, redirect = REDIRECT, ...otherRedirects) 
   return request('/register', { method: 'POST', body: JSON.stringify({ redirect_uris: [redirect, ...otherRedirects] }) });
 }
 
-// With several connection profiles the sign-in page first asks which one is wanted. The browser follows the
-// link for `profile`, or the first one listed, as a person would; the owner still approves the profile.
+// A client may name the connection it wants with `profile`; the owner still chooses the profile when approving.
 export async function startSignIn(request, verifier = 'v'.repeat(50), redirect = REDIRECT, state = 'st-1', profile) {
   const registered = await register(request, redirect);
   assert.equal(registered.status, 201, redirect);
   const clientId = (await registered.json()).client_id;
   const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: redirect, state,
-    code_challenge: challengeFor(verifier), code_challenge_method: 'S256', resource: ORIGIN + '/mcp' });
-  let started = await request('/authorize?' + query);
+    code_challenge: challengeFor(verifier), code_challenge_method: 'S256', resource: ORIGIN + '/mcp', ...(profile === undefined ? {} : { profile }) });
+  const started = await request('/authorize?' + query);
   assert.equal(started.status, 200);
-  let picked = null;
-  if (!started.headers.get('Set-Cookie')) {
-    const links = [...(await started.text()).matchAll(/<a href="(\/authorize\?[^"]+)">/g)].map(match => match[1].replaceAll('&amp;', '&'));
-    picked = links.find(link => new URLSearchParams(link.split('?')[1]).get('profile') === profile) ?? (profile === undefined ? links[0] : undefined);
-    assert.ok(picked, 'the sign-in page offers the connection ' + profile);
-    started = await request(picked);
-    assert.equal(started.status, 200);
-  }
+  const picked = profile;
   const cookie = started.headers.get('Set-Cookie').split(';')[0];
   const html = await started.text();
-  const pairing = /<strong>([A-Z2-9]{4})-([A-Z2-9]{4})<\/strong>/.exec(html).slice(1).join('');
+  const pairing = /<span class="code">([A-Z2-9]{4})<i>-<\/i>([A-Z2-9]{4})<\/span>/.exec(html).slice(1).join('');
   const requestId = /request=([A-Za-z0-9_-]+)/.exec(html)[1];
   return { clientId, cookie, pairing, request: requestId, verifier, html, redirect, state, headers: started.headers,
-    requested: picked && new URLSearchParams(picked.split('?')[1]).get('profile') };
+    requested: picked };
 }
 
 export const continueLogin = (request, s) => request('/authorize/continue?request=' + s.request, { headers: { Cookie: s.cookie } });
@@ -115,13 +107,12 @@ export async function connect(request, env, ownerHeaders, redirect = REDIRECT) {
   assert.ok(row.expires_at > row.created_at);
   const form = await request('/approve', { headers: ownerHeaders });
   assert.equal(form.status, 200);
-  const identity_id = /name="identity_id" value="([^"]+)"/.exec(await form.text())[1];
-  assert.equal(identity_id, 'legacy');
-  const review = await request('/approve', { method: 'POST', headers: ownerHeaders,
-    body: new URLSearchParams({ code: pairing, identity_id }) });
+  const review = await request('/approve', { method: 'POST', headers: ownerHeaders, body: new URLSearchParams({ code: pairing }) });
   assert.equal(review.status, 200);
   assert.equal(env.DB.raw.prepare('SELECT approved FROM oauth_requests WHERE id=?').get(requestId).approved, 0);
-  const confirm = /name="confirm" value="([^"]+)"/.exec(await review.text())[1];
+  const shown = await review.text();
+  const identity_id = /name="identity_id" value="([^"]+)"/.exec(shown)[1], confirm = /name="confirm" value="([^"]+)"/.exec(shown)[1];
+  assert.equal(identity_id, 'legacy');
   const approval = await request('/approve', { method: 'POST', headers: ownerHeaders,
     body: new URLSearchParams({ code: pairing, identity_id, confirm }) });
   assert.equal(approval.status, 200);

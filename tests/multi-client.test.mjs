@@ -131,7 +131,7 @@ test('removing one of a client\'s addresses stops sign-in, codes and tokens at i
     code_challenge: challengeFor(VERIFIER), code_challenge_method: 'S256', resource: ORIGIN + '/mcp' });
   const started = await call(env, '/authorize?' + query), html = await started.text();
   const pending = { clientId, verifier: VERIFIER, redirect: OTHER, cookie: started.headers.get('Set-Cookie').split(';')[0],
-    request: /request=([A-Za-z0-9_-]+)/.exec(html)[1], pairing: /<strong>([A-Z2-9]{4})-([A-Z2-9]{4})<\/strong>/.exec(html).slice(1).join('') };
+    request: /request=([A-Za-z0-9_-]+)/.exec(html)[1], pairing: /<span class="code">([A-Z2-9]{4})<i>-<\/i>([A-Z2-9]{4})<\/span>/.exec(html).slice(1).join('') };
   await approve(env, pending.pairing);
   Object.assign(env, one);
   assert.equal((await call(env, '/authorize?' + query)).headers.get('Set-Cookie'), null, 'no new sign-in');

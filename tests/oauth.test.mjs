@@ -286,7 +286,7 @@ test('refuses oversized bodies before parsing them', async () => {
   assert.equal(mcp.status, 413);
 });
 
-// One Worker for two agents: the sign-in page asks which connection is wanted; the owner still approves it.
+// One Worker for two agents: a sign-in may name the connection it wants; the owner chooses it when approving.
 const twoAgents = () => {
   const env = { ...environment(), JUNO_CAPY_KEY: 'capy_test_juno', WILLOW_CAPY_KEY: 'capy_test_willow' };
   env.BRIDGE_IDENTITIES_JSON = JSON.stringify({
@@ -303,49 +303,36 @@ const signInQuery = async (env, extra = {}) => {
 };
 const pendingRows = env => env.DB.raw.prepare('SELECT requested_identity_id FROM oauth_requests').all().map(row => row.requested_identity_id);
 
-test('with several enabled profiles the sign-in page first asks how to connect, and stores nothing until asked', async () => {
+test('with several enabled profiles the sign-in page shows its pairing code at once and offers the requester no choice', async () => {
   const env = twoAgents(), query = await signInQuery(env);
   const shown = await call(env, '/authorize?' + query);
   assert.equal(shown.status, 200);
-  assert.equal(shown.headers.get('Set-Cookie'), null);
+  assert.ok(shown.headers.get('Set-Cookie'));
   assert.equal(shown.headers.get('Cache-Control'), 'no-store');
   assert.match(shown.headers.get('Content-Security-Policy'), /default-src 'none'/);
   const html = await shown.text();
-  assert.match(html, /<h1>Choose how to connect<\/h1>/);
-  assert.match(html, /<a href="[^"]*profile=juno">Juno<\/a> — all projects available to this account/);
-  assert.match(html, /<a href="[^"]*profile=willow">Willow &lt;agent&gt;<\/a> \(Wil\) — 1 approved projects/);
+  assert.match(html, /<h1>Waiting for the bridge owner<\/h1>/);
+  assert.match(html, /<span class="code">[A-Z2-9]{4}<i>-<\/i>[A-Z2-9]{4}<\/span>/);
+  assert.doesNotMatch(html, /Juno|Willow|profile=|<select|You asked to connect as/, 'the owner chooses the connection, not the page');
   assert.equal(/capy_test_|user_juno|project_01EXAMPLE/.test(html), false, 'no key, actor or project id is shown');
-  // Each choice carries the original request unchanged.
-  const link = new URLSearchParams(/href="\/authorize\?([^"]+profile=willow)"/.exec(html)[1].replaceAll('&amp;', '&'));
-  for (const [name, value] of query) assert.equal(link.get(name), value, name);
-  assert.deepEqual(pendingRows(env), []);
+  assert.deepEqual(pendingRows(env), [null]);
 });
 
-test('picker links escape hostile query values and carry them back unchanged', async () => {
+test('hostile query values never reach the sign-in page and are stored unchanged', async () => {
   const env = twoAgents(), hostile = '"><script>alert(1)</script>&x=1\'<b>';
-  const query = await signInQuery(env, { state: hostile });
-  const html = await (await call(env, '/authorize?' + query)).text();
-  for (const markup of ['<script>', '</script>', '<b>', '"><s']) assert.equal(html.includes(markup), false, markup);
-  const links = [...html.matchAll(/<a href="([^"]*)">/g)].map(match => match[1]);
-  assert.equal(links.length, 2);
-  for (const link of links) {
-    assert.equal(/[<>"']|&(?!amp;)/.test(link), false, link);
-    const back = new URLSearchParams(link.replaceAll('&amp;', '&').split('?')[1]);
-    assert.equal(back.get('state'), hostile);
-    assert.equal(back.get('x'), null, 'an ampersand in a value starts no new parameter');
-    for (const [name, value] of query) assert.equal(back.get(name), value, name);
-  }
-  const followed = await call(env, links[1].replaceAll('&amp;', '&'));
-  assert.equal(followed.status, 200);
-  assert.ok(followed.headers.get('Set-Cookie'));
+  const query = await signInQuery(env, { state: hostile, profile: 'willow' });
+  const response = await call(env, '/authorize?' + query);
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  for (const markup of ['<script>', '</script>', '<b>', 'alert(1)']) assert.equal(html.includes(markup), false, markup);
   assert.deepEqual(env.DB.raw.prepare('SELECT state, requested_identity_id FROM oauth_requests').all().map(row => ({ ...row })),
     [{ state: hostile, requested_identity_id: 'willow' }]);
 });
 
-test('the picker never appears for a request that fails the usual checks', async () => {
+test('a request that fails the usual checks starts no sign-in, with several profiles as with one', async () => {
   const env = twoAgents();
   const unknown = await call(env, '/authorize?response_type=code&client_id=nope&redirect_uri=' + encodeURIComponent(REDIRECT));
-  assert.doesNotMatch(await unknown.text(), /Choose how to connect/);
+  assert.doesNotMatch(await unknown.text(), /Pairing code/);
   for (const bad of [{ response_type: 'token' }, { code_challenge_method: 'plain' }, { resource: 'https://evil.example/mcp' }, { state: 's'.repeat(2049) }]) {
     const response = await call(env, '/authorize?' + await signInQuery(env, bad));
     assert.equal(response.status, 302, JSON.stringify(Object.keys(bad)));
@@ -369,27 +356,27 @@ test('a chosen connection is stored with the pending sign-in and named on the wa
   assert.equal(env.DB.raw.prepare('SELECT approved FROM oauth_requests').get().approved, 0);
 });
 
-test('an unknown, disabled, repeated or keyless profile choice is refused with the picker again', async () => {
+test('an unknown, disabled, repeated or keyless profile hint is not stored and changes nothing else', async () => {
   const env = twoAgents(), entries = JSON.parse(env.BRIDGE_IDENTITIES_JSON);
   entries.juno.enabled = false;
   const { nickname, ...rest } = entries.willow, third = { ...rest, name: 'Third', credential_binding: 'THIRD_CAPY_KEY' };
   env.BRIDGE_IDENTITIES_JSON = JSON.stringify({ ...entries, third, spare: { ...third, name: 'Spare', credential_binding: 'SPARE_CAPY_KEY' } });
   env.SPARE_CAPY_KEY = 'capy_test_spare';
-  for (const asked of [['missing'], ['juno'], ['third'], ['willow', 'spare'], ['legacy'], ['']]) {
+  const asks = [['missing'], ['juno'], ['third'], ['willow', 'spare'], ['legacy'], ['']];
+  for (const asked of asks) {
     const query = await signInQuery(env);
     for (const value of asked) query.append('profile', value);
     const response = await call(env, '/authorize?' + query);
-    assert.equal(response.status, 400, asked.join());
-    assert.equal(response.headers.get('Set-Cookie'), null);
+    assert.equal(response.status, 200, asked.join());
+    assert.ok(response.headers.get('Set-Cookie'));
     const html = await response.text();
-    assert.match(html, /That connection is not available here/);
-    assert.doesNotMatch(html, /Juno|Third/, 'a disabled or keyless profile is not offered');
-    assert.match(html, /profile=willow/);
+    assert.doesNotMatch(html, /You asked to connect as|Juno|Third/, asked.join());
   }
-  assert.deepEqual(pendingRows(env), []);
+  // Five sign-ins may wait at once, so the oldest made room for the last; none of them stored a profile.
+  assert.deepEqual(pendingRows(env), [null, null, null, null, null]);
 });
 
-test('legacy and single-profile installs show no picker and store no choice, whatever the query says', async () => {
+test('legacy and single-profile installs store no choice, whatever the query says', async () => {
   const single = twoAgents(), entries = JSON.parse(single.BRIDGE_IDENTITIES_JSON);
   entries.juno.enabled = false; single.BRIDGE_IDENTITIES_JSON = JSON.stringify(entries);
   for (const env of [environment(), single]) {
@@ -397,7 +384,7 @@ test('legacy and single-profile installs show no picker and store no choice, wha
     assert.equal(response.status, 200);
     assert.ok(response.headers.get('Set-Cookie'));
     const html = await response.text();
-    assert.doesNotMatch(html, /Choose how to connect|You asked to connect as/);
+    assert.doesNotMatch(html, /You asked to connect as/);
     assert.match(html, /Pairing code/);
     assert.deepEqual(pendingRows(env), [null]);
   }

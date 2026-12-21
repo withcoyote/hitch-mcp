@@ -79,18 +79,19 @@ test('the owner page lists each live connection with its profile, app and dates,
   assert.equal(response.headers.get('Referrer-Policy'), 'same-origin', 'its forms can be posted back');
   assert.match(response.headers.get('Content-Security-Policy'), /default-src 'none'; form-action 'self'/);
   const html = await response.text();
-  assert.match(html, /<strong>Current connections<\/strong>/);
+  assert.match(html, /<h2>Connections<\/h2>/);
   const today = new Date().toISOString().slice(0, 10), month = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
-  assert.match(html, new RegExp('<strong>Juno — all projects available to this account</strong> through <strong>ChatGPT</strong>, approved ' + today +
-    '\\. Its current sign-in lasts until ' + month));
-  assert.match(html, /<strong>Kiwi &amp; friends &lt;test&gt; — 1 approved projects<\/strong> through <strong>Claude<\/strong>/);
+  // Each profile is listed with its kind and reach, and each live connection under it with its app and dates.
+  assert.match(html, new RegExp('<span class="name">Juno</span><span class="sub">Member · all projects available to this account</span></span><span class="count">1 connected</span></div>' +
+    '<ul class="sublist"><li class="row"><span>ChatGPT<span class="sub"><span class="nw">Approved ' + today + '</span> · <span class="nw">lasts until ' + month + '</span>'));
+  assert.match(html, /<span class="name">Kiwi &amp; friends &lt;test&gt;<\/span><span class="sub">Member · 1 approved projects<\/span><\/span><span class="count">1 connected<\/span><\/div><ul class="sublist"><li class="row"><span>Claude/);
   assert.deepEqual(new Set([revokeValue(html, 0), revokeValue(html, 1)]), new Set([juno.request, kiwi.request]));
   assert.equal(revokeValue(html, 2), undefined, 'the expired connection is not listed');
   // A grant id appears only as the hidden value of a revoke form; no token ever appears.
   for (const grant of [juno.request, kiwi.request]) assert.equal(html.split(grant).length - 1, 1);
   for (const secret of [juno.body.access_token, juno.body.refresh_token, kiwi.body.access_token, 'kiwi_test', 'capy_test']) assert.equal(html.includes(secret), false);
-  // The approval form still comes first, so its profile field is the page's first.
-  assert.ok(html.indexOf('name="code"') < html.indexOf('Current connections'));
+  // The code field comes first, before the list of connections.
+  assert.ok(html.indexOf('name="code"') < html.indexOf('<h2>Connections</h2>'));
 });
 
 test('a revoke post only shows the connection; nothing is revoked until the owner confirms that connection', async t => {
@@ -101,8 +102,8 @@ test('a revoke post only shows the connection; nothing is revoked until the owne
   assert.equal(review.headers.get('Referrer-Policy'), 'same-origin');
   const html = await review.text();
   assert.match(html, /<h1>Revoke this connection\?<\/h1>/);
-  assert.match(html, /Connection profile: <strong>Kiwi &amp; friends &lt;test&gt; — 1 approved projects<\/strong>/);
-  assert.match(html, /Client app: <strong>Claude<\/strong>/);
+  assert.match(html, /<dt>Connection profile<\/dt><dd>Kiwi &amp; friends &lt;test&gt; — 1 approved projects<\/dd>/);
+  assert.match(html, /<dt>Client app<\/dt><dd>Claude<\/dd>/);
   assert.match(html, /<input type="hidden" name="identity_id" value="kiwi">/);
   assert.equal(/name="confirm" value="([^"]+)"/.exec(html)[1], kiwi.request);
   assert.equal(count(env, 'oauth_tokens', kiwi.request), before, 'reviewing revokes nothing');

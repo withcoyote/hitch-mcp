@@ -4,7 +4,7 @@
 import { b64url, boundedText, randomToken, sha256, sha256hex } from './crypto.mjs';
 import { allIdentityEnvironments, environmentForGrantIdentity, identityEnabled, identityId, resolveProfile } from './identities.mjs';
 import { escapeHtml } from './html.mjs';
-import { layout } from './layout.mjs';
+import { ICONS, layout } from './layout.mjs';
 
 // Registration is open to anyone, so the client cap is spam protection, not a limit on real connections. A client
 // holding an unexpired token is never evicted and a refresh token lasts thirty days, so the cap must leave room for
@@ -173,12 +173,11 @@ export function privacyNotice(env, profile = null, asked = false) {
       : 'The operator has not published a privacy notice for this connector.');
 }
 
-// A connection profile as the owner's page and the sign-in picker show it: its name and how far it reaches.
-// profileLabel takes a profile's environment; resolvedProfileLabel the profile itself, as resolveProfile returns it.
+// A connection profile as the owner's page shows it: its name and how far it reaches. Both take the profile as
+// resolveProfile returns it.
 const reachOf = projects => projects === '*' ? 'all projects available to this account' : projects.length + ' approved projects';
-const reach = profile => reachOf(profile.CAPY_PROJECT_IDS);
-export const profileLabel = profile => html(profile.BRIDGE_PROFILE_NAME) + ' — ' + reach(profile);
-export const resolvedProfileLabel = profile => html(profile.name) + ' — ' + reachOf(profile.projectIds);
+export const profileReach = profile => reachOf(profile.projectIds);
+export const resolvedProfileLabel = profile => html(profile.name) + ' — ' + profileReach(profile);
 
 // The sign-in asks which connection is wanted only where the operator configured several enabled profiles.
 // A legacy or single-profile install shows no choice and stores none, exactly as before.
@@ -186,29 +185,31 @@ const choices = env => env.BRIDGE_IDENTITIES_JSON === undefined ? [] : allIdenti
 // The one enabled configured profile every sign-in gets, so a notice can state its real reach; null otherwise.
 export const soleProfile = env => { const profiles = choices(env); return profiles.length === 1 ? resolveProfile(env, identityId(profiles[0])) : null; };
 
-// The requesting browser is not trusted: its choice is only a request, stored with the pending sign-in and shown
-// to the owner, who still approves the connection and may give it another profile. The page is public, so it shows
-// each profile's name, nickname and reach, never its credential or the projects themselves.
-function picker(request, profiles, status = 200) {
-  const query = new URL(request.url).searchParams;
-  query.delete('profile');
-  const link = profile => { const next = new URLSearchParams(query); next.set('profile', identityId(profile)); return '/authorize?' + next; };
-  return page('Choose how to connect', [
-    ...(status === 200 ? [] : ['That connection is not available here. Choose one of these.']),
-    'This bridge can connect to Capy in more than one way. Choose the connection you want. Nothing is connected yet: the owner of this bridge still has to approve the sign-in.',
-    ...profiles.map(profile => '<a href="' + html(link(profile)) + '">' + html(profile.BRIDGE_PROFILE_NAME) + '</a>' +
-      (profile.BRIDGE_PROFILE_NICKNAME ? ' (' + html(profile.BRIDGE_PROFILE_NICKNAME) + ')' : '') + ' — ' + reach(profile)),
-    'If you are not sure which one to choose, ask the owner of this bridge.',
-  ], null, status);
+// The privacy notice as a block of its own, its opening words set apart. The wording is privacyNotice's.
+export const noticeBlock = text => '<div class="notice"><p>' + text.replace(/^Before you approve:/, '<strong>Before you approve:</strong>') + '</p></div>';
+const APP_NAMES = { chatgpt: 'ChatGPT', claude: 'Claude' };
+
+// The page the person connecting waits on. It reloads itself every four seconds and carries on once the owner
+// approves. Where the owner's page exists, a button takes the owner there with the code; only the browser that
+// started this sign-in is shown its review straight away (approve.mjs), so the link is no shortcut for anyone else.
+function waiting(request, env, id, code, requested, redirect) {
+  const app = APP_NAMES[clientProfile([redirect], env)] ?? 'An app';
+  const body = '<h1>Waiting for the bridge owner</h1><p class="lede"><strong>' + app + '</strong> is asking to connect to Capy through this bridge' +
+    (requested ? '. You asked to connect as <strong>' + html(requested.name) + '</strong>. The owner of this bridge sees this choice and decides which connection this sign-in gets.'
+      : '. The owner of this bridge has to approve it first.') + '</p>' +
+    noticeBlock(privacyNotice(env, requested ?? soleProfile(env), Boolean(requested))) +
+    '<div class="codebox"><span class="label">Pairing code</span><span class="code">' + code.slice(0, 4) + '<i>-</i>' + code.slice(4) + '</span>' +
+    '<span class="status"><span class="dot"></span>Listening for approval. This page continues by itself.</span></div>' +
+    (env.ACCESS_AUD ? '<div class="actions"><a class="btn" href="/approve?code=' + code + '">I’m the owner, review and approve' + ICONS.arrow + '</a></div>' +
+      '<p class="hint">Approving from another device? The owner of this bridge approves this code at ' + html(issuer(request)) + '/approve. ' +
+      'The code stops working after ten minutes.</p>'
+      : '<p class="hint">Give this code to the owner of this bridge. It stops working after ten minutes.</p>');
+  return layout({ title: 'Waiting for the bridge owner', body, state: 'live', refresh: '/authorize/continue?request=' + id, host: new URL(request.url).host });
 }
 
-const waiting = (request, env, id, code, requested) => page('Waiting for the bridge owner',
-  [privacyNotice(env, requested ?? soleProfile(env), Boolean(requested)),
-   ...(requested ? ['You asked to connect as <strong>' + html(requested.name) + '</strong>. The owner of this bridge sees this choice and decides which connection this sign-in gets.'] : []),
-   'Pairing code: <strong>' + code.slice(0, 4) + '-' + code.slice(4) + '</strong>',
-   (env.ACCESS_AUD ? 'The owner of this bridge approves this code at ' + issuer(request) + '/approve. ' : 'Give this code to the owner of this bridge. ') +
-     'This page continues by itself once the owner approves it, and stops working after ten minutes.'],
-  '/authorize/continue?request=' + id);
+const SIGN_IN_COOKIE = /(?:^|;\s*)__Host-bridge_signin=([A-Za-z0-9_-]{20,100})/;
+// The hash of the sign-in cookie this request carries, as stored with the sign-in it started.
+export const signInBrowserHash = request => sha256hex(SIGN_IN_COOKIE.exec(request.headers.get('Cookie') ?? '')?.[1] ?? '');
 
 export async function authorize(request, env, now = Date.now()) {
   const q = new URL(request.url).searchParams;
@@ -216,21 +217,20 @@ export async function authorize(request, env, now = Date.now()) {
   const redirect = q.get('redirect_uri') ?? '';
   // A request with an unknown client or redirect address is never redirected anywhere. The address is checked
   // against the setting again, so a client registered before its app was switched off cannot start a sign-in.
-  if (!client || !signInAdmitted(client.redirect_uris, redirect, env)) return page('Sign-in request not recognised', ['This sign-in request did not come from a registered app.']);
+  if (!client || !signInAdmitted(client.redirect_uris, redirect, env)) return page('Sign-in request not recognised', ['This sign-in request did not come from a registered app.'], null, 200, { state: 'flat' });
   const fail = error => redirectTo(redirect + '?' + new URLSearchParams({ error, iss: issuer(request), ...(q.get('state') ? { state: q.get('state') } : {}) }));
   if (q.get('response_type') !== 'code') return fail('unsupported_response_type');
   if (q.get('code_challenge_method') !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(q.get('code_challenge') ?? '')) return fail('invalid_request');
   if (q.get('resource') && ![resource(request), issuer(request), issuer(request) + '/'].includes(q.get('resource'))) return fail('invalid_target');
   if ((q.get('state') ?? '').length > 2048) return fail('invalid_request');
-  // Only now, for a request that passed every check above, may the page list the connections to choose from.
   const profiles = choices(env);
   let requested = null;
+  // With several profiles a client may name the one it wants. That is only a request, stored with the sign-in and
+  // preselected for the owner, who chooses the connection; a name that fits no enabled profile is not stored.
   if (profiles.length > 1) {
     const asked = q.getAll('profile');
-    if (!asked.length) return picker(request, profiles);
     const chosen = asked.length === 1 && profiles.find(profile => identityId(profile) === asked[0]);
-    requested = chosen && resolveProfile(env, asked[0]);
-    if (!requested) return picker(request, profiles, 400);
+    requested = (chosen && resolveProfile(env, asked[0])) || null;
   }
   const id = randomToken(18), browser = randomToken(32);
   const code = [...crypto.getRandomValues(new Uint8Array(8))].map(b => PAIRING[b % 32]).join('');
@@ -247,7 +247,7 @@ export async function authorize(request, env, now = Date.now()) {
         MAX_PENDING, q.get('client_id')),
   ]);
   if (!admitted.meta.changes) return fail('temporarily_unavailable');
-  const response = waiting(request, env, id, code, requested);
+  const response = waiting(request, env, id, code, requested, redirect);
   // The cookie ties the approval to the browser that started it; the pairing code alone redeems nothing. The __Host-
   // prefix keeps it to this exact host, so a sibling subdomain cannot set or shadow it.
   response.headers.append('Set-Cookie', '__Host-bridge_signin=' + browser + '; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax');
@@ -257,25 +257,24 @@ export async function authorize(request, env, now = Date.now()) {
 export async function continueAuthorization(request, env, now) {
   const clock = () => now ?? Date.now();
   const id = new URL(request.url).searchParams.get('request') ?? '';
-  const browser = /(?:^|;\s*)__Host-bridge_signin=([A-Za-z0-9_-]{20,100})/.exec(request.headers.get('Cookie') ?? '')?.[1] ?? '';
-  const browserHash = await sha256hex(browser);
+  const browserHash = await signInBrowserHash(request);
   const row = await env.DB.prepare('SELECT r.*, gi.identity_id, c.redirect_uris FROM oauth_requests r LEFT JOIN oauth_grant_identities gi ON gi.grant_id = r.id ' +
     'LEFT JOIN oauth_clients c ON c.id = r.client_id WHERE r.id = ? AND r.browser_hash = ? AND r.expires_at > ?').bind(id, browserHash, clock()).first();
-  if (!row || row.expires_at <= clock()) return page('Sign-in expired', ['Start the connection again from the app you were connecting.']);
+  if (!row || row.expires_at <= clock()) return page('Sign-in expired', ['Start the connection again from the app you were connecting.'], null, 200, { state: 'flat' });
   // The setting is checked again here and at the token endpoint: a client app or address removed after a
   // sign-in started gets no code and no token, whatever was approved in the meantime.
-  if (!signInAdmitted(row.redirect_uris, row.redirect_uri, env)) return page('Sign-in request not recognised', ['This sign-in request did not come from a registered app.']);
-  if (row.code_hash) return page('Sign-in already completed', ['You can close this page.']);
-  if (!row.approved) return waiting(request, env, id, row.pairing_code, row.requested_identity_id ? resolveProfile(env, row.requested_identity_id) : null);
+  if (!signInAdmitted(row.redirect_uris, row.redirect_uri, env)) return page('Sign-in request not recognised', ['This sign-in request did not come from a registered app.'], null, 200, { state: 'flat' });
+  if (row.code_hash) return page('Sign-in already completed', ['You can close this page.'], null, 200, { state: 'steady' });
+  if (!row.approved) return waiting(request, env, id, row.pairing_code, row.requested_identity_id ? resolveProfile(env, row.requested_identity_id) : null, row.redirect_uri);
   const code = randomToken(32);
   const codeHash = await sha256hex(code);
-  if (!resolveProfile(env, row.identity_id)) return page('Connection profile unavailable', ['The bridge owner must enable this approved connection profile before sign-in can continue.']);
+  if (!resolveProfile(env, row.identity_id)) return page('Connection profile unavailable', ['The bridge owner must enable this approved connection profile before sign-in can continue.'], null, 200, { state: 'flat' });
   const at = clock();
   // Only one caller can turn an approval into a code.
   const claimed = await env.DB.prepare('UPDATE oauth_requests SET code_hash = ?, expires_at = ? WHERE id = ? AND approved = 1 AND code_hash IS NULL AND expires_at > ? ' +
     'AND EXISTS (SELECT 1 FROM oauth_grant_identities gi WHERE gi.grant_id = oauth_requests.id AND gi.identity_id = ?)')
     .bind(codeHash, at + CODE_MS, id, at, row.identity_id).run();
-  if (!claimed.meta.changes) return page('Sign-in already completed', ['You can close this page.']);
+  if (!claimed.meta.changes) return page('Sign-in already completed', ['You can close this page.'], null, 200, { state: 'steady' });
   return redirectTo(row.redirect_uri + '?' + new URLSearchParams({ code, iss: issuer(request), ...(row.state ? { state: row.state } : {}) }));
 }
 
