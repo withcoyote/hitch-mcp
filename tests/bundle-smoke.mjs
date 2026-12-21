@@ -7,7 +7,7 @@ import pkg from '../package.json' with { type: 'json' };
 import { environment } from './d1.mjs';
 import { ORIGIN, connect, executionContext, legacyRequest, mockOwner, readRpc, rpcRequest } from './worker-client.mjs';
 
-test('compiled Worker handles OAuth, ChatGPT JSON, Claude SSE and an idle scheduled tick', async t => {
+test('compiled Worker handles OAuth, ChatGPT JSON, Claude SSE and an idle scheduled tick, with Zod in English only', async t => {
   const env = { ...environment(), OAUTH_CLIENTS: 'chatgpt,claude', CALLBACK_HOSTS: '' };
   t.after(() => env.DB.raw.close());
   const owner = await mockOwner(t, env);
@@ -60,8 +60,15 @@ test('compiled Worker handles OAuth, ChatGPT JSON, Claude SSE and an idle schedu
     assert.equal(status.active_subscriptions, 0);
     assert.ok(Number.isFinite(Date.parse(status.last_tick)));
   }
+  // build.mjs leaves Zod's other languages out. If a Zod or SDK update brings them back by another import, or that
+  // stops working, the bundle grows by about a quarter and an Indonesian message is in it again.
+  const malformed = await readRpc(await request('/mcp', rpcRequest(chat, 'tools/call', { name: 5 })));
+  assert.equal(malformed.error.code, -32602);
+  assert.match(malformed.error.message, /Invalid input: expected string, received number/, 'Zod still answers in English');
   env.OAUTH_CLIENTS = 'claude';
   assert.equal((await request('/mcp', rpcRequest(chat, 'tools/list'))).status, 401);
   const bytes = readFileSync(new URL('../dist/worker.js', import.meta.url));
+  assert.equal(bytes.includes('Input tidak valid'), false, 'a non-English Zod locale is bundled');
+  assert.ok(bytes.length < 900_000, 'dist/worker.js is ' + bytes.length + ' bytes');
   t.diagnostic('dist/worker.js · ' + bytes.length + ' bytes · SHA-256 ' + createHash('sha256').update(bytes).digest('hex'));
 });
