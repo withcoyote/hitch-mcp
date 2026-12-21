@@ -1,6 +1,6 @@
 # Evaluate agents with Hitch
 
-Bridge is the read layer. An assistant can review real work via existing project, captain, crew, issue, task and message tools. No new MCP tool, database, scheduled job or paid execution is required. The optional offline reducer is deterministic bookkeeping for adjudicated evidence, not an AI judge or trace collector. It does not contact Capy or execute anything in a trace.
+Hitch is the read layer. An assistant can review real work through the existing project, Captain, crew, issue, task and message tools. No new MCP tool, database, scheduled job or paid execution is required. The optional offline reducer is deterministic bookkeeping for adjudicated evidence, not an AI judge or trace collector. It does not contact Capy or execute anything in a trace.
 
 ## Start in a compatible connected chat
 
