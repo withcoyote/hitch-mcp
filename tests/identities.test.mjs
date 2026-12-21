@@ -156,6 +156,27 @@ test('a profile name cannot close the "[Name · assistant]" label early', () => 
   assert.equal(resolveProfile({ ...environment(), BRIDGE_PROFILE_NAME: 'Willow [crew' }, 'legacy')?.name, 'Willow [crew');
 });
 
+test('a profile labels its messages only when its own label or BRIDGE_PROFILE_LABEL says so, and label is a boolean', () => {
+  const labels = env => Object.fromEntries(allIdentityEnvironments(env).map(e => [e.IDENTITY_ID, e.BRIDGE_PROFILE_LABEL]));
+  const env = configured(), ids = Object.keys(profiles(env));
+  assert.deepEqual(labels(env), Object.fromEntries(ids.map(id => [id, 'false'])), 'off by default');
+  assert.equal(resolveProfile(env, 'kiwi').label, false);
+  env.BRIDGE_PROFILE_LABEL = 'true';
+  change(env, entries => { entries.kiwi.label = false; });
+  assert.deepEqual(labels(env), Object.fromEntries(ids.map(id => [id, id === 'kiwi' ? 'false' : 'true'])), 'the profile\'s own setting wins');
+  delete env.BRIDGE_PROFILE_LABEL;
+  change(env, entries => { entries.kiwi.label = true; });
+  assert.equal(resolveProfile(env, 'kiwi').label, true);
+  assert.equal(resolveProfile(env, 'tundra_crew').label, false);
+  for (const value of ['true', 1, null]) {
+    change(env, entries => { entries.kiwi.label = value; });
+    assert.deepEqual(allIdentityEnvironments(env), [], JSON.stringify(value));
+  }
+  assert.equal(resolveProfile(environment(), 'legacy').label, false);
+  assert.equal(resolveProfile({ ...environment(), BRIDGE_PROFILE_LABEL: 'true' }, 'legacy').label, true);
+  assert.equal(resolveProfile({ ...environment(), BRIDGE_PROFILE_LABEL: 'yes' }, 'legacy').label, false);
+});
+
 test('the final identity fence observes disabling, credential rotation and scope changes after resolution', async () => {
   const mutations = [env => change(env, e => { e.kiwi.enabled = false; }), env => { delete env.CAPY_KIWI_API_KEY; },
     env => { env.CAPY_KIWI_API_KEY = 'rotated_test'; }, env => change(env, e => { e.kiwi.project_ids = [HARBOR]; }),

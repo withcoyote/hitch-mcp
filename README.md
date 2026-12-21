@@ -12,7 +12,7 @@ Hitch lets ChatGPT, Claude or another MCP client you allow work in [Capy](https:
 
 ## What it does
 
-- **Gives each assistant its own seat.** Each one connects as a profile with a name, its own Capy API key and a project list. One Worker serves up to eight profiles, and a profile's thread messages carry its label, such as `[Wren · assistant]`.
+- **Gives each assistant its own seat.** Each one connects as a profile with a name, its own Capy API key and a project list. One Worker serves up to eight profiles. Each profile posts as its own Capy member or service user, so its thread messages go out as written; a profile can still prefix them with a label such as `[Wren · assistant]`.
 - **Keeps the owner in charge.** Every sign-in waits until you approve its pairing code on a page behind Cloudflare Access and choose its profile. You see every live connection and can revoke any of them.
 - **Can wake an assistant when work arrives.** Hitch scans Capy once a minute and sends a signed wake when an issue the profile is involved in changes, or when it is tagged in a watched thread. This is off by default and experimental.
 
