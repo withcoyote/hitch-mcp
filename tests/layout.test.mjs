@@ -2,14 +2,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { inflateSync } from 'node:zlib';
 import { environment } from './d1.mjs';
 import { call, signIn } from './helpers.mjs';
 import { CONTENT_SECURITY_POLICY, STYLE, STYLE_HASH, layout } from '../src/layout.mjs';
 import { FONTS } from '../src/fonts.mjs';
 
-test('the stylesheet hash in the policy is the stylesheet\'s own, and the policy allows no script, image or outside font', () => {
+test('the stylesheet hash in the policy is the stylesheet\'s own, and the policy allows no script, no image from any address and no outside font', () => {
   assert.equal(createHash('sha256').update(STYLE).digest('base64'), STYLE_HASH);
-  assert.equal(CONTENT_SECURITY_POLICY, "default-src 'none'; form-action 'self'; style-src 'sha256-" + STYLE_HASH + "'; font-src 'self'");
+  assert.equal(CONTENT_SECURITY_POLICY, "default-src 'none'; form-action 'self'; style-src 'sha256-" + STYLE_HASH + "'; font-src 'self'; img-src data:");
   assert.equal(STYLE.includes('</'), false, 'nothing in the stylesheet can close its element');
   for (const url of STYLE.matchAll(/url\(([^)]*)\)/g)) assert.match(url[1], /^\/assets\/fonts\/[a-z0-9-]+\.[0-9a-f]{12}\.woff2$/);
 });
@@ -113,6 +114,40 @@ test('nothing on a page is loaded for its pictures: no image, script or animatio
   const env = environment();
   for (const html of [(await signIn(env)).html, await (await call(env, '/approve')).text(), await layout({ title: 'T', body: '', owner: true, ownerLinks: true }).text()]) {
     assert.doesNotMatch(html, /<image|<img\b|<picture\b|xlink|<script|<animate|<set\b|<foreignObject|background(?:-image)?:url|srcset/i);
-    for (const reference of html.matchAll(/(?:href|fill)="(?:url\()?([^")]+)\)?"/g)) assert.match(reference[1], /^(?:#[a-z]+|\/[a-z/-]*(?:\?[^"]*)?|none)$/, reference[0]);
+    for (const reference of html.matchAll(/(?:href|fill)="(?:url\()?([^")]+)\)?"/g)) assert.match(reference[1], /^(?:#[a-z]+|\/[a-z/-]*(?:\?[^"]*)?|none|data:image\/png;base64,[A-Za-z0-9+/=]+)$/, reference[0]);
+  }
+});
+
+// A PNG as its rows of colours: only the plain kind the icons are written as (8-bit palette, unfiltered rows).
+function png(bytes) {
+  assert.equal(bytes.subarray(0, 8).toString('latin1'), '\x89PNG\r\n\x1a\n');
+  const chunks = {};
+  for (let at = 8; at < bytes.length; at += 12 + bytes.readUInt32BE(at)) chunks[bytes.subarray(at + 4, at + 8).toString('latin1')] = bytes.subarray(at + 8, at + 8 + bytes.readUInt32BE(at));
+  const width = chunks.IHDR.readUInt32BE(0), height = chunks.IHDR.readUInt32BE(4), raw = inflateSync(chunks.IDAT);
+  assert.deepEqual([...chunks.IHDR.subarray(8)], [8, 3, 0, 0, 0], 'eight bits, palette, not interlaced');
+  assert.deepEqual([...chunks.tRNS], [0], 'only the first colour is transparent');
+  return Array.from({ length: height }, (_, y) => { assert.equal(raw[y * (width + 1)], 0); return Array.from({ length: width }, (_, x) => {
+    const index = raw[y * (width + 1) + 1 + x]; return index ? '#' + chunks.PLTE.subarray(index * 3, index * 3 + 3).toString('hex') : null; }); });
+}
+
+test('the tab icon is the mark written into the page itself: the header\'s drawing at 16 pixels and its larger drawing at 32, and no element loads an image', async () => {
+  const env = environment();
+  for (const html of [(await signIn(env)).html, await (await call(env, '/approve')).text(), await layout({ title: 'T', body: '', owner: true, riders: [{ kind: 'bird', title: 'A', fresh: true }] }).text()]) {
+    const icons = [...html.matchAll(/<link rel="icon" type="image\/png" sizes="(\d+)x\1" href="data:image\/png;base64,([A-Za-z0-9+/=]+)">/g)];
+    assert.deepEqual(icons.map(icon => icon[1]), ['16', '32']);
+    assert.equal(html.split('data:').length, 3, 'nothing else in the page is a data: address');
+    assert.ok(html.indexOf('<link rel="icon"') < html.indexOf('</head>'));
+    const [small, large] = icons.map(icon => png(Buffer.from(icon[2], 'base64')));
+    // The 16-pixel icon is the header's mark, cell for cell.
+    const mark = /<span class=mark><svg viewBox="0 0 16 16"[^>]*>(.*?)<\/svg>/.exec(html)[1], cells = Array.from({ length: 16 }, () => Array(16).fill(null));
+    for (const path of mark.matchAll(/<path stroke="(#[0-9a-f]{6})" d="([^"]+)"\/>/g)) for (const run of path[2].matchAll(/M(\d+) (\d+)\.5h(\d+)/g))
+      for (let x = Number(run[1]); x < Number(run[1]) + Number(run[3]); x++) cells[Number(run[2])][x] = path[1];
+    assert.deepEqual(small, cells);
+    // The 32-pixel icon is its own drawing: the same sky, capybara and red rider.
+    assert.equal(large.length, 32);
+    assert.ok(large.every(row => row.length === 32));
+    for (const colour of ['#1e3557', '#b8935f', '#d8432b']) assert.ok(small.flat().includes(colour) && large.flat().includes(colour), colour);
+    for (const [x, y] of [[0, 0], [31, 0], [0, 31], [31, 31]]) assert.equal(large[y][x], null, 'its corners are cut like the small one\'s');
+    assert.doesNotMatch(html, /<img\b|<image\b|<picture\b|background(?:-image)?:url|srcset/i);
   }
 });

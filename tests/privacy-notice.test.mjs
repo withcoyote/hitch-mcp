@@ -13,7 +13,7 @@ test('the sign-in page shows the notice and the operator\'s link above the pairi
   const env = { ...environment(), PRIVACY_NOTICE_URL: NOTICE, OPERATOR_CONTACT: 'Example Operator, ops@operator.example' }, s = await signIn(env);
   assert.ok(s.html.includes(LINK));
   assert.equal(s.headers.get('Content-Security-Policy'), CONTENT_SECURITY_POLICY);
-  assert.match(CONTENT_SECURITY_POLICY, /^default-src 'none'; form-action 'self'; style-src 'sha256-[A-Za-z0-9+\/]{43}='; font-src 'self'$/);
+  assert.match(CONTENT_SECURITY_POLICY, /^default-src 'none'; form-action 'self'; style-src 'sha256-[A-Za-z0-9+\/]{43}='; font-src 'self'; img-src data:$/);
   assert.equal(s.headers.get('Referrer-Policy'), 'no-referrer');
   assert.equal(s.headers.get('Cache-Control'), 'no-store');
   assert.ok(s.html.includes('run by its operator (Example Operator, ops@operator.example), not by Capy or by the app you are connecting'));
