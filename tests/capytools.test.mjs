@@ -33,6 +33,7 @@ const TARGETS = { CAPY_EXECUTION_TARGETS_ENABLED: 'true' };
 const CHOICE = { CAPY_THREAD_CHOICE_ENABLED: 'true' };
 
 // A connected bridge whose stand-in Capy records every request and answers with w.answer.
+const LABELLED = { BRIDGE_PROFILE_LABEL: 'true' };
 async function bridge(t, target = 'kiwi', settings = {}) {
   const env = { ...environment(), TARGET: target, ...settings }, access = (await tokens(env)).body.access_token, { capy } = fakeCapy(t);
   const w = { env, access, capy, sent: [], puts: [], answer: () => Response.json({ ok: true }), stored: () => new Response(null, { status: 200 }),
@@ -399,8 +400,23 @@ test('housekeeping, undoing a link and message control go to Capy as the contrac
   assert.equal(w.sent.length, calls.length);
 });
 
-test('a message is labelled with the agent\'s name, queued unless steered, and may carry files', async t => {
+test('a message goes as written, queued unless steered, may carry files, and may not open with another name\'s label', async t => {
   const w = await bridge(t);
+  await w.tool('capy_message_send', { threadId: 'jam_1', text: 'hello', clientKey: 'k1' });
+  await w.tool('capy_message_send', { threadId: 'jam_1', text: '[Kiwi · assistant] my own label', clientKey: 'k2', delivery: 'steer', files: [{ fileId: 'file_1', name: 'report.md' }] });
+  assert.deepEqual(w.sent.map(s => [s.method, s.path, s.body]), [
+    ['POST', '/api/v1/threads/jam_1/message', { text: 'hello', clientKey: 'k1', delivery: 'queue' }],
+    ['POST', '/api/v1/threads/jam_1/message', { text: '[Kiwi · assistant] my own label', clientKey: 'k2', delivery: 'steer', files: [{ fileId: 'file_1', name: 'report.md' }] }]]);
+  for (const text of ['[Tundra · assistant] not me', '[Kiwi · assistant] [Tundra · assistant] still not me'])
+    assert.equal(error(await w.tool('capy_message_send', { threadId: 'jam_1', text, clientKey: 'k3' })).code, 'assistant_identity_conflict');
+  const tundra = await bridge(t, 'tundra');
+  await tundra.tool('capy_thread_create', { requestId: 'r1', projectId: 'project_1', title: 'Check the build', message: 'please look' });
+  assert.equal(tundra.sent[0].body.message, 'please look');
+  assert.equal(w.sent.length, 2);
+});
+
+test('with BRIDGE_PROFILE_LABEL on, a message is labelled with the agent\'s name once', async t => {
+  const w = await bridge(t, 'kiwi', LABELLED);
   await w.tool('capy_message_send', { threadId: 'jam_1', text: 'hello', clientKey: 'k1' });
   await w.tool('capy_message_send', { threadId: 'jam_1', text: '[Kiwi · assistant] already labelled', clientKey: 'k2', delivery: 'steer', files: [{ fileId: 'file_1', name: 'report.md' }] });
   assert.deepEqual(w.sent.map(s => [s.method, s.path, s.body]), [
@@ -409,7 +425,7 @@ test('a message is labelled with the agent\'s name, queued unless steered, and m
   assert.equal(error(await w.tool('capy_message_send', { threadId: 'jam_1', text: '[Tundra · assistant] not me', clientKey: 'k3' })).code, 'assistant_identity_conflict');
   assert.equal(error(await w.tool('capy_message_send', { threadId: 'jam_1', text: 'no key' })).code, 'invalid_arguments', 'a send needs its own key, so a repeat posts nothing new');
   assert.equal(w.sent.length, 2);
-  const tundra = await bridge(t, 'tundra');
+  const tundra = await bridge(t, 'tundra', LABELLED);
   await tundra.tool('capy_thread_create', { requestId: 'r1', projectId: 'project_1', title: 'Check the build', message: 'please look' });
   assert.deepEqual(tundra.sent[0].body, { requestId: 'r1', projectId: 'project_1', title: 'Check the build', message: '[Tundra · assistant]\n\nplease look' });
   assert.equal(error(await tundra.tool('capy_thread_create', { projectId: 'project_1', message: 'no request id' })).code, 'invalid_arguments');
@@ -429,8 +445,8 @@ test('the Captain conversation retains asks, sender and edits while a new crew t
   assert.equal((await w.tool('capy_thread_create', create)).result.structuredContent.id, 'jam_new');
   assert.deepEqual(w.sent.map(({ method, path, body }) => [method, path, body]), [
     ['GET', '/api/v1/captains/jam_captain', undefined], ['GET', '/api/v1/threads/jam_captain/messages', undefined],
-    ['POST', '/api/v1/threads/jam_captain/message', { text: '[Kiwi · assistant]\n\nUse main', clientKey: 'reply-1', delivery: 'queue' }],
-    ['GET', '/api/v1/captains/jam_captain', undefined], ['POST', '/api/v1/threads', { ...create, message: '[Kiwi · assistant]\n\nRun tests' }],
+    ['POST', '/api/v1/threads/jam_captain/message', { text: 'Use main', clientKey: 'reply-1', delivery: 'queue' }],
+    ['GET', '/api/v1/captains/jam_captain', undefined], ['POST', '/api/v1/threads', create],
   ]);
   for (const invalid of [{ ...captain, id: 'jam_other' }, { ...captain, projectId: 'project_other' }, { projectId }]) {
     w.answer = () => Response.json(invalid);
@@ -450,7 +466,7 @@ test('an explicit thread target is exclusive, validated and never replaced on re
   for (const [i, target] of targets.entries()) {
     const args = { ...base, requestId: 'start-' + i, ...target };
     assert.equal((await w.tool('capy_thread_create', args)).result.isError, undefined);
-    assert.deepEqual(w.sent.at(-1).body, { ...args, message: '[Kiwi · assistant]\n\nCheck' });
+    assert.deepEqual(w.sent.at(-1).body, args);
   }
   for (const extra of [{ dock: '../path' }, { dock: null }, { dock: 'dock_1', device: linked },
     { device: { ...linked, workspace: { kind: 'linked' } } }, { device: { ...linked, workspace: { kind: 'linked', root: '  ' } } },
@@ -472,7 +488,7 @@ test('an explicit thread target is exclusive, validated and never replaced on re
 });
 
 test('checking a message for an existing label takes linear time on long runs of spaces', async t => {
-  const w = await bridge(t);
+  const w = await bridge(t, 'kiwi', LABELLED);
   const texts = ['[' + ' '.repeat(1_000_000), '[' + ' ·'.repeat(400_000), ' '.repeat(1_000_000) + '[', '[Kiwi · assistant]'.repeat(50_000) + 'end'];
   for (const [i, text] of texts.entries()) {
     const started = performance.now();

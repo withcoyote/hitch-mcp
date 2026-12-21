@@ -217,7 +217,8 @@ All are off or empty unless set.
 | `ACTOR_KIND` | `user` (the default) when the key belongs to a Capy member, `service` when it belongs to a Capy [service user](#service-users). |
 | `PRIVACY_NOTICE_URL` | The https address of your privacy notice, linked from the sign-in page and the approval page. Unset, those pages say no notice was published. |
 | `OPERATOR_CONTACT` | A name or address shown on those pages as the operator, at most 200 characters. |
-| `BRIDGE_PROFILE_NAME` | The name the profile's thread messages are labelled with, as in `[Wren · assistant]`. Default is `TARGET` with a capital letter. It may not contain `]`. |
+| `BRIDGE_PROFILE_NAME` | The profile's name, shown on the sign-in and approval pages and used in its `[Wren · assistant]` label when labels are on. Default is `TARGET` with a capital letter. It may not contain `]`. |
+| `BRIDGE_PROFILE_LABEL` | `"true"` prefixes the profile's thread messages and new-thread messages with `[Name · assistant]`. Off by default: Capy already shows the key's own member or service user as the author, so messages go as written. With `BRIDGE_IDENTITIES_JSON` it is the default for every profile that does not set its own `label`. Either way, a message that opens with another name's label is refused (`assistant_identity_conflict`). |
 | `BRIDGE_PROFILE_NICKNAME` | A short name shown after that name on the sign-in and approval pages and in `bridge_profile`. Anyone who starts a sign-in sees it, so put nothing private in it. Single-key installs only; with `BRIDGE_IDENTITIES_JSON` each profile's `nickname` is used. |
 | `BRIDGE_IDENTITIES_JSON` | [Several profiles on one Worker](#several-profiles-on-one-worker), each with its own key. |
 | `OAUTH_CLIENTS` | Which built-in clients may sign in: `chatgpt`, `claude` or both, comma-separated. Unset or blank means ChatGPT only. An unknown name switches sign-in off for everyone. See [Claude and other MCP clients](#claude-and-other-mcp-clients). |
@@ -277,7 +278,8 @@ npx wrangler@4.172.1 secret put MOSS_CAPY_API_KEY
 | Field | Value |
 |---|---|
 | key (`wren`) | The profile id: a lowercase letter first, then lowercase letters, digits or `_`, at most 48 characters. It is stored with every approved connection, so do not rename it once connections exist. |
-| `name` | Shown on the sign-in and approval pages and in the `[Name · assistant]` label on thread messages. At most 100 characters, and no `]`. Anyone who starts a sign-in sees it. |
+| `name` | Shown on the sign-in and approval pages and, when the profile labels its messages, in the `[Name · assistant]` label. At most 100 characters, and no `]`. Anyone who starts a sign-in sees it. |
+| `label` | Optional, `true` or `false`. `true` prefixes the profile's thread messages with `[Name · assistant]`. Unset follows `BRIDGE_PROFILE_LABEL`, which is off unless `"true"`. Any other value is a configuration error. |
 | `nickname` | Optional short name shown after `name`. Also public. |
 | `credential_binding` | The name of the Worker secret that holds this profile's Capy API key: an uppercase letter first, then uppercase letters, digits and `_`, at most 64 characters. It cannot be the name of a setting listed under [Settings](#settings), apart from `CAPY_API_KEY`, and it cannot be `IDENTITY_ID`, `CAPY_PROJECT_IDS`, `OWNERSHIP_IDENTITY_ID` or `BRIDGE_PROFILE_NAMESPACE`, which the Worker keeps for itself. |
 | `actor_id` | The Capy user id behind the key, as for `ACTOR_ID`. |

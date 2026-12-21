@@ -20,7 +20,7 @@ const CREW_REASONS = new Set(['not_found', 'cross_org', 'not_root', 'captain', '
 const DOCK_REASONS = new Set(['offline', 'unverified', 'paused', 'revoked', 'source_not_allowed', 'project_not_allowed',
   'consent_required', 'cloud_not_allowed', 'dock_full']);
 const ASSISTANT = /^\s*\[([^\]\r\n]*[^\]\s])\s*·\s*assistant\]\s*/;
-// Text the agent sends as itself is labelled with its name.
+// Text the agent sends as itself is labelled with its name when its profile asks for labels.
 const MESSAGE_FIELD = { 'messages.send': 'text', 'threads.create': 'message' };
 // A message may wait for the thread's current work or land at its next step. Capy's own default, interrupting
 // the running step, is not offered.
@@ -295,12 +295,15 @@ export function configuredCapyTool(env, tool) {
 
 export { failure, toolResult };
 
-function labelled(text, name) {
+// Labelled or not, text that opens with another name's "[Name · assistant]" label is refused: other profiles, and
+// older relays, still label their posts, so a reader can take that label as who wrote the message.
+function labelled(text, name, label) {
   let rest = text;
   for (let found; (found = ASSISTANT.exec(rest));) {
     if (found[1].trim() !== name) return null;
     rest = rest.slice(found[0].length);
   }
+  if (!label) return text;
   return '[' + name + ' · assistant]' + (rest ? '\n\n' + rest : '');
 }
 
@@ -372,7 +375,7 @@ async function call(env, op, schema, input, context) {
   }
   const args = structuredClone(input), field = MESSAGE_FIELD[op.operation_id];
   if (field) {
-    args[field] = labelled(args[field], env.BRIDGE_PROFILE_NAME || env.TARGET[0].toUpperCase() + env.TARGET.slice(1));
+    args[field] = labelled(args[field], env.BRIDGE_PROFILE_NAME || env.TARGET[0].toUpperCase() + env.TARGET.slice(1), env.BRIDGE_PROFILE_LABEL === 'true');
     if (args[field] === null) return failure('assistant_identity_conflict');
   }
   // Checked here as well as in the tool's schema, because leaving delivery out means interrupt to Capy.

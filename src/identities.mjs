@@ -25,18 +25,18 @@ const displayName = target => validTarget(target) ? target[0].toUpperCase() + ta
 const RESERVED_BINDINGS = new Set(['DB', 'CAPY_THREAD_CHOICE_ENABLED', 'TARGET', 'ACTOR_ID', 'ACTOR_KIND', 'IDENTITY_ID', 'BRIDGE_IDENTITIES_JSON', 'CAPY_PROJECT_IDS',
   'OWNERSHIP_IDENTITY_ID', 'OWNERSHIP_NAMESPACE', 'CAPY_USAGE_SCOPE_JSON', 'SUBSCRIPTION_ENCRYPTION_KEY',
   'ACCESS_TEAM_DOMAIN', 'ACCESS_AUD', 'OWNER_EMAIL', 'CALLBACK_HOSTS', 'WORKSPACE_AGENT_TOKEN',
-  'BRIDGE_PROFILE_ENABLED', 'BRIDGE_PROFILE_NAME', 'BRIDGE_PROFILE_NAMESPACE', 'BRIDGE_PROFILE_NICKNAME', 'CAPY_EXECUTION_TARGETS_ENABLED',
+  'BRIDGE_PROFILE_ENABLED', 'BRIDGE_PROFILE_LABEL', 'BRIDGE_PROFILE_NAME', 'BRIDGE_PROFILE_NAMESPACE', 'BRIDGE_PROFILE_NICKNAME', 'CAPY_EXECUTION_TARGETS_ENABLED',
   'CAPY_OPTIONAL_WRITES', 'CAPY_USAGE_ENABLED', 'CONTINUITY_ENABLED', 'CONTINUITY_V2_WRITES_ENABLED', 'CREW_CONNECTION_DELEGATION_ENABLED',
   'CREW_RENEW_ON_SUBSCRIBE', 'DOT_ROUTING_ENABLED', 'OAUTH_CLIENTS', 'OAUTH_REDIRECT_URIS', 'OPERATOR_CONTACT', 'OWNERSHIP_ENABLED',
   'PRIVACY_NOTICE_URL', 'RESOURCE_PLANNING_ENABLED', 'WORKSPACE_AGENTS_JSON']);
 const binding = value => typeof value === 'string' && BINDING.test(value) && !RESERVED_BINDINGS.has(value);
 const actor = value => typeof value === 'string' && ACTOR.test(value);
-const FIELDS = new Set(['name', 'nickname', 'credential_binding', 'actor_id', 'actor_kind', 'target', 'project_ids', 'enabled']);
+const FIELDS = new Set(['name', 'nickname', 'label', 'credential_binding', 'actor_id', 'actor_kind', 'target', 'project_ids', 'enabled']);
 const resolved = new WeakMap();
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
 const text = (value, max) => typeof value === 'string' && value.length > 0 && value.length <= max &&
   value.trim() === value && !/[\u0000-\u001f\u007f]/.test(value);
-// A display name goes into "[Name · assistant]" labels, so it may not close one early.
+// A display name can go into "[Name · assistant]" labels, so it may not close one early.
 const label = value => text(value, 100) && !value.includes(']');
 const credential = value => typeof value === 'string' && value.length > 0 && value.length <= 8192 && !/[\s\u0000-\u001f\u007f]/.test(value);
 const source = env => resolved.get(env)?.source ?? env;
@@ -62,7 +62,7 @@ function registry(env) {
   if (!record(env)) return null;
   // The legacy registry is built from several other settings each time and is not cached.
   if (env?.BRIDGE_IDENTITIES_JSON === undefined) {
-    return { [LEGACY]: { name: env.BRIDGE_PROFILE_NAME || displayName(env.TARGET), nickname: env.BRIDGE_PROFILE_NICKNAME,
+    return { [LEGACY]: { name: env.BRIDGE_PROFILE_NAME || displayName(env.TARGET), nickname: env.BRIDGE_PROFILE_NICKNAME, label: env.BRIDGE_PROFILE_LABEL === 'true',
       credential_binding: 'CAPY_API_KEY', actor_id: env.ACTOR_ID, actor_kind: env.ACTOR_KIND, target: env.TARGET, project_ids: '*', enabled: true } };
   }
   if (typeof env.BRIDGE_IDENTITIES_JSON !== 'string' || !env.BRIDGE_IDENTITIES_JSON.length || env.BRIDGE_IDENTITIES_JSON.length > MAX_CONFIG_BYTES) return null;
@@ -82,7 +82,8 @@ function parseRegistry(configured) {
         !Object.keys(entries).every(id => ID.test(id) && id !== '__proto__' && id !== 'constructor' && id !== 'prototype')) return null;
     // A misspelled field or malformed profile is a configuration error, never a request for wider access.
     for (const profile of Object.values(entries)) {
-      if (!record(profile) || Object.keys(profile).some(key => !FIELDS.has(key)) || typeof profile.enabled !== 'boolean') return null;
+      if (!record(profile) || Object.keys(profile).some(key => !FIELDS.has(key)) || typeof profile.enabled !== 'boolean' ||
+          (profile.label !== undefined && typeof profile.label !== 'boolean')) return null;
       if (!label(profile.name) || (profile.nickname !== undefined && !text(profile.nickname, 100)) ||
           !binding(profile.credential_binding) || !actor(profile.actor_id) || !actorKind(profile.actor_kind) ||
           !validTarget(profile.target)) return null;
@@ -109,7 +110,9 @@ function configuredProfile(root, entries, id) {
       !binding(configured.credential_binding) || !actor(configured.actor_id) || !actorKind(configured.actor_kind) ||
       !validTarget(configured.target) || !credential(root[configured.credential_binding])) return null;
   const projects = configured.project_ids === '*' ? '*' : Object.freeze([...configured.project_ids]);
+  // A profile's own label setting wins; without one it follows BRIDGE_PROFILE_LABEL, which is off unless "true".
   return Object.freeze({ id, name: configured.name, ...(configured.nickname ? { nickname: configured.nickname } : {}),
+    label: typeof configured.label === 'boolean' ? configured.label : root.BRIDGE_PROFILE_LABEL === 'true',
     credentialBinding: configured.credential_binding, actorId: configured.actor_id, actorKind: actorKind(configured.actor_kind),
     target: configured.target, projectIds: projects });
 }
@@ -132,6 +135,7 @@ function environmentForProfile(root, entries, profile) {
   result.OWNERSHIP_IDENTITY_ID = profile.id;
   result.CAPY_PROJECT_IDS = profile.projectIds;
   result.BRIDGE_PROFILE_NAME = profile.name;
+  result.BRIDGE_PROFILE_LABEL = profile.label ? 'true' : 'false';
   if (profile.nickname) result.BRIDGE_PROFILE_NICKNAME = profile.nickname;
   else delete result.BRIDGE_PROFILE_NICKNAME;
   if (profile.projectIds !== '*') result.CAPY_USAGE_SCOPE_JSON = JSON.stringify({ mode: 'projects', projectIds: profile.projectIds });
