@@ -4,13 +4,19 @@
 
 The Worker builds its Capy tools from `contracts/contract.json`. That file is derived from Capy's published API description, which is Capy's material, so it is **not shipped here**: not the description, not the derived file, not a built Worker. You generate it on your own machine from a copy of the description that you obtain yourself.
 
-- The description fetched from [Capy's API reference](https://docs.capy.ai/openapi.json) on 2026-12-18 (UTC) contains 122 operations in 358092 bytes. Its SHA-256 is `74d810b178fc0d8026166027b7e90615e454ae7729d171b1f9a3b2ee71099f82`.
-- The generator must produce a 198572-byte contract with SHA-256 `53c1a1c6d1fe406ca213a3673b1115701b85a6f9ae9c4daf1a8e819978652e03`.
+- The description fetched from [Capy's API reference](https://docs.capy.ai/openapi.json) on 2026-12-19 (UTC) contains 122 operations in 358101 bytes. Its SHA-256 is `333ec6cf2dde1204fa25ff5e40dfaa79f288fd63088248e108fb0b92f7f0abbe`.
+- The generator must produce a 198572-byte contract with SHA-256 `3ef8e297902dc503c7f61597e79709104a1ed49f086c9d27f0231ffc45bc2353`.
 - `tools/contract/generate.mjs` accepts only that description and writes only that contract. Anything else stops with an explanation and writes nothing; tests and builds refuse to run without the pinned contract in place.
 - **Capy updates its description from time to time.** When it does, a copy fetched that day no longer matches the pin and is refused. A changed description requires a new qualification; it is never accepted automatically. Use `--fetch --save-openapi /private/path/reviewed.json` to retain the verified input outside this checkout, then rebuild with `--openapi` without a download. Both pins are checked before the archive is written, and existing files are never replaced. Back up the input privately alongside the matching Git revision. This does not guarantee future fresh installs from public sources: no immutable upstream download has been established, and this project does not distribute the description.
 - Whether you may obtain and use Capy's API description is between you and Capy's terms. This project grants no rights in it.
 
-## 2026-12-18 qualification
+## 2026-12-19 qualification
+
+The public description changed again after the 2026-12-18 qualification (358092 to 358101 bytes), so a fresh checkout could no longer complete the contract step. The new input was fetched twice, about ten minutes apart, with the same fingerprint. It still has 122 operations, and every operation ID has an existing policy row; no operation or field-policy rule was added, and generation needed no policy change. Against the new contract, the unchanged 2026-12-18 source passes its full suite with the same tool catalog fingerprints, and the build and compiled smoke test run on it. See [Verification](../docs/VERIFICATION.md).
+
+The 2026-12-18 raw input was not available to this qualification, so it does **not** claim an exact old/new schema diff. The prior pins were source `74d810b178fc0d8026166027b7e90615e454ae7729d171b1f9a3b2ee71099f82` and contract `53c1a1c6d1fe406ca213a3673b1115701b85a6f9ae9c4daf1a8e819978652e03` (198572 bytes). Neither pin check was removed or relaxed.
+
+## Previous qualification: 2026-12-18
 
 The public description changed after the 2026-12-13 qualification, so a fresh checkout could no longer complete the contract step. The new input was fetched twice, a few seconds apart, with the same fingerprint. It still has 122 operations, and every operation ID has an existing policy row; no operation or field-policy rule was added, and generation needed no policy change. The tool catalog fingerprints in `tests/current-description.test.mjs` (with and without the optional writes and execution targets), the required-field and project-scope checks and the rest of the source suite pass unchanged against the new contract, and the build and compiled smoke test run on it. See [Verification](../docs/VERIFICATION.md).
 

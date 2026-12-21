@@ -14,6 +14,18 @@ The command checks the tracked source manifest, generates the contract if reques
 
 After a build, `npm run smoke` repeats only the compiled check. The smoke test runs `dist/worker.js` in Node with in-memory SQLite, an ephemeral signing key and a mock for Cloudflare Access. It checks anonymous denial, two-step approval and PKCE, ChatGPT JSON and Claude event-stream responses, tool visibility, an idle scheduler tick and client suspension. It prints the bundle size and SHA-256. No credentials, hosted runners or deployment are needed. This test calls the Worker entry points directly. A pass does not establish hosted behavior, live Capy access or notification delivery.
 
+## Requalification — December 19, 2026 (UTC)
+
+Capy's published description changed again after the 2026-12-18 qualification, so the contract step refused it. This revision pins the description fetched on 2026-12-19 and the contract generated from it (see [API provenance](../contracts/PROVENANCE.md)). No source or policy change was needed. It applies on top of the 2026-12-18 requalification alone or with the usage and thread-creation changes stacked after it, and was verified each way.
+
+| Check | Result |
+| --- | --- |
+| `npm run verify -- --openapi <retained 2026-12-19 description>` on Node 24.22.3, 2026-12-18 source only | Passed: source manifest, contract generation against both pins, 911 of 911 tests in 62 files, build and compiled smoke. Catalog fingerprints unchanged. |
+| Same, with the included-allowance and grouped-usage change | Passed: 920 of 920 tests in 62 files, build and compiled smoke. |
+| Same, with that change and model and machine-size selection on thread creation | Passed: 921 of 921 tests in 62 files, build and compiled smoke. Compiled Worker 1,060,952 bytes, SHA-256 `5a42135731d0833facf3bd33e51069ad8f6c913a12b27cb36d510e9b8aea851d`. |
+
+Not run: Node 22.13, an exact schema diff against the 2026-12-18 input (not available), and anything hosted or live.
+
 ## Requalification and service-user authorship — December 18, 2026 (UTC)
 
 Starting revision: `5b216863962c84f4340b1363b8f90fd4bf689e86` (service-user profiles, stacked on the one-gateway change). Capy's published description had changed, so the contract step refused it; this revision pins the description fetched on 2026-12-18 (see [API provenance](../contracts/PROVENANCE.md)) and matches service-user profiles to the actor shape that description documents.

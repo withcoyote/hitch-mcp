@@ -25,9 +25,9 @@ The verification command checks the tracked source manifest, qualifies the contr
 For repeatable offline rebuilds, retain the verified download in an existing private folder outside the checkout:
 
 ```sh
-npm run contract -- --fetch --save-openapi /private/build-inputs/capy-2026-12-18.json
+npm run contract -- --fetch --save-openapi /private/build-inputs/capy-2026-12-19.json
 # Later, verify and build this same Git revision:
-npm run verify -- --openapi /private/build-inputs/capy-2026-12-18.json
+npm run verify -- --openapi /private/build-inputs/capy-2026-12-19.json
 ```
 
 Replace the example path with your own. Back up that file with the Git revision and lockfile. The archive is created only after both fingerprints pass, uses owner-only permissions where supported, and never replaces an existing file. It is not an additional network request. A build from the retained file works without contacting Capy. Do not commit or publish it.
