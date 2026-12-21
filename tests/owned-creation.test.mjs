@@ -233,7 +233,6 @@ test('the creation migration is additive and retains known creation receipts', a
   const f = await fixture(t); await create(f, async () => success());
   const before = f.root.DB.raw.prepare('SELECT * FROM ownership_creations').all();
   const schema = readFileSync(new URL('../owned-creation-schema.sql', import.meta.url), 'utf8');
-  assert.equal(schema, readFileSync(new URL('../migrations/0003-owned-creation.sql', import.meta.url), 'utf8'));
   f.root.DB.raw.exec(schema); f.root.DB.raw.exec(schema);
   assert.deepEqual(f.root.DB.raw.prepare('SELECT * FROM ownership_creations').all(), before);
 });

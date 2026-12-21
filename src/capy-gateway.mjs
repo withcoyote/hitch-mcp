@@ -1,24 +1,27 @@
 // All ordinary Capy tools pass through the same identity/project/ownership boundary.
 // Callers cannot bypass an owned work item's fence by using the older message/update tool.
-import { capyOperation, configuredCapyTool, failure } from './capytools.mjs';
+import { capyOperation, checkModel, configuredCapyTool, failure, MODEL_CHECKED, threadChoiceEnabled } from './capytools.mjs';
 import { authorizeCapyOperation, filterCapyResult, projectOperationOffered, ProjectAccessError, restrictedIdentity } from './capy-access.mjs';
 import { OwnershipError, ownershipProofSchema, runOwnedMutation } from './ownership.mjs';
 import { identityEnabled, resolveIdentityEnvironment } from './identities.mjs';
 import { creationProofSchema, runOwnedCreation } from './owned-creation.mjs';
+import { toolResult } from './results.mjs';
 
 const FENCED = new Set(['messages.send', 'messages.interrupt', 'messages.cancel', 'messages.sendNow',
   'threads.rename', 'threads.archive', 'threads.unarchive', 'threads.regenerateTitle', 'threads.read',
   'threads.unread', 'threads.subscribe', 'threads.unsubscribe', 'threads.join', 'threads.leave',
   'issues.update', 'issues.comment']);
 const CREATES = new Set(['threads.create', 'issues.create']);
-const localResult = value => ({ content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value });
+const localResult = toolResult;
+// An owned write in these states or with these refusals was sent, or may have been, before the bridge lost track of it.
+const SENT = new Set(['dispatched', 'uncertain']), MAY_HAVE_LANDED = new Set(['ownership_operation_uncertain', 'ownership_settlement_pending']);
 function classify(value) {
   if (!value?.isError) return { outcome: 'applied', receipt: 'upstream_success' };
   const error = value.structuredContent?.error;
   // Unknown errors are uncertain. Only a well-formed HTTP refusal can use
   // the dispatcher's uncertainty decision to release the fence.
   const beforeFetch = new Set(['tool_not_enabled', 'bridge_has_no_capy_key', 'field_not_permitted', 'invalid_arguments',
-    'invalid_resource_id', 'assistant_identity_conflict', 'delivery_not_permitted']);
+    'invalid_resource_id', 'assistant_identity_conflict', 'model_check_unavailable', 'delivery_not_permitted']);
   const definite = error && !error.writeMayHaveSucceeded && (beforeFetch.has(error.code) || error.code === 'upstream_http_error'
     && Number.isInteger(error.status) && error.status >= 400 && error.status < 500);
   return { outcome: definite ? 'not_applied' : 'uncertain', receipt: error?.code ?? 'unclassified_response' };
@@ -57,7 +60,17 @@ export function guardedCapyTools(env, tools) {
           if (!fenced && !creates && proof !== undefined) return failure('field_not_permitted');
           const crew = op === 'threads.create' && Object.hasOwn(input, 'captainId');
           if (creates && crew) return failure('ownership_creation_parent_not_supported');
-          const checked = restrictedIdentity(e) || fenced || creates || crew ? await authorizeCapyOperation(e, op, input) : { args: input, resources: [] };
+          // The model is checked before any ownership intent and before the grant is rechecked,
+          // so a sign-in revoked during the catalog read sends nothing.
+          if (op === 'threads.create' && (Object.hasOwn(input, 'model') || Object.hasOwn(input, 'machineSize')) && !threadChoiceEnabled(e)) return failure('field_not_permitted');
+          const selectsModel = op === 'threads.create' && Object.hasOwn(input, 'model') && !!e.CAPY_API_KEY;
+          if (selectsModel) {
+            const refused = await checkModel(e, input.model);
+            if (refused) return refused;
+            context = { ...context, [MODEL_CHECKED]: JSON.stringify(input.model) };
+          }
+          const preflight = restrictedIdentity(e) || fenced || creates || crew || selectsModel;
+          const checked = preflight ? await authorizeCapyOperation(e, op, input) : { args: input, resources: [] };
           let answer;
           if (creates) {
             if (checked.resources.length) return failure('ownership_creation_parent_not_supported');
@@ -71,9 +84,11 @@ export function guardedCapyTools(env, tools) {
               () => tool.run(e, checked.args, grant, context), classify);
             if (execution.duplicate) {
               const receipt = execution.ownership;
-              return ['applied', 'not_applied'].includes(receipt.state)
-                ? localResult({ duplicate: true, ownership: receipt, read_resource_for_current_state: true })
-                : failure('ownership_operation_pending', { operation_id: receipt.operation_id, state: receipt.state });
+              if (receipt.state === 'applied') return localResult({ duplicate: true, ownership: receipt, read_resource_for_current_state: true });
+              // A replayed refusal is still a refusal, and a replayed send that may have landed still says so.
+              if (receipt.state === 'not_applied') return failure('ownership_operation_not_applied', { operation_id: receipt.operation_id, ownership: receipt, read_resource_for_current_state: true });
+              return failure('ownership_operation_pending', { operation_id: receipt.operation_id, state: receipt.state,
+                ...(SENT.has(receipt.state) ? { writeMayHaveSucceeded: true } : {}) });
             }
             answer = execution.value;
             if (answer.structuredContent) {
@@ -81,8 +96,10 @@ export function guardedCapyTools(env, tools) {
               answer = { ...answer, content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data };
             }
           } else {
-            const current = await resolveIdentityEnvironment(e, grant);
-            if (!current || !identityEnabled(e)) return failure('identity_unavailable');
+            // handleMcp has just rechecked this grant before dispatch. Look it up again only when an
+            // authorization preflight read Capy since then, so a sign-in revoked during that read sends nothing.
+            if (preflight && !await resolveIdentityEnvironment(e, grant)) return failure('identity_unavailable');
+            if (!identityEnabled(e)) return failure('identity_unavailable');
             answer = await tool.run(e, checked.args, grant, context);
             if (!await resolveIdentityEnvironment(e, grant) || !identityEnabled(e)) {
               return failure('identity_unavailable', writeWarning(tool, answer));
@@ -104,7 +121,8 @@ export function guardedCapyTools(env, tools) {
           }
         } catch (error) {
           if (error instanceof ProjectAccessError) return failure(error.reason);
-          if (error instanceof OwnershipError) return failure(error.reason, error.operation_id ? { operation_id: error.operation_id } : {});
+          if (error instanceof OwnershipError) return failure(error.reason, { ...(error.operation_id ? { operation_id: error.operation_id } : {}),
+            ...(MAY_HAVE_LANDED.has(error.reason) ? { writeMayHaveSucceeded: true } : {}) });
           // An unexpected failure before or after a dispatch never becomes a retry instruction.
           return failure('tool_failed', !tool.annotations.readOnlyHint ? { writeMayHaveSucceeded: true } : {});
         }

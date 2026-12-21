@@ -1,7 +1,7 @@
 // Durable context lives in ordinary Capy issues. Reading a checkpoint never grants
 // ownership, revives a capability, moves a queued job, or starts a conversation.
 import { failure } from './capytools.mjs';
-import { identityId } from './identities.mjs';
+import { identityEnabled, identityId, resolveIdentityEnvironment } from './identities.mjs';
 import { requireProject, ProjectAccessError } from './capy-access.mjs';
 import { isBridgeAuthored } from './bridge-authors.mjs';
 import { ownershipStatus, OwnershipError } from './ownership.mjs';
@@ -128,6 +128,9 @@ async function resume(env, args, grant, context, readIssue, readComments) {
   if (!object(issue) || !ID.test(issue.id ?? '') || !ID.test(issue.code ?? '') || !ID.test(issue.projectId ?? '')
     || ![issue.id, issue.code].includes(args.code)) return failure('continuity_issue_unverifiable');
   requireProject(env, issue.projectId);
+  // The gateway skips its pre-call grant lookup when no preflight ran, so recheck the sign-in between the two
+  // chained reads: one revoked during the first read sends nothing more to Capy.
+  if (!await resolveIdentityEnvironment(env, grant) || !identityEnabled(env)) return failure('identity_unavailable');
   const commentsAnswer = await readComments.run(env, { code: issue.code }, grant, context);
   if (commentsAnswer.isError) return commentsAnswer;
   const page = commentsAnswer.structuredContent;

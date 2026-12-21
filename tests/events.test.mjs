@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { environment } from './d1.mjs';
 import { call, CALLBACK, expectedSignature, fakeChatGPT, rpc, SECRET, tokens } from './helpers.mjs';
 import { tick } from '../src/events.mjs';
-import { queue } from '../src/deliveries.mjs';
+import { deliver, queue } from '../src/deliveries.mjs';
 
 const NAME = 'capy.issue.activity', ARGS = { target: 'kiwi', scope: ['capy:accessible-projects'] };
 const subscription = (overrides = {}) => ({ name: NAME, arguments: ARGS, delivery: { mode: 'webhook', url: CALLBACK, secret: SECRET }, ...overrides });
@@ -112,6 +112,19 @@ test('different subscriptions racing each other never exceed the cap', async t =
   const results = await Promise.all([1, 2, 3, 4, 5, 6, 7].map(n => rpc(env, access, 'events/subscribe', at(CALLBACK + n))));
   assert.equal(results.filter(r => r.body.result).length, 4);
   assert.equal(count(env, 'subscriptions'), 4);
+});
+
+test('a lifetime that is not a whole number of at least a second is refused before the callback is called', async t => {
+  const { env, access } = await connected(), seen = fakeChatGPT(t);
+  for (const ttlMs of [0, -1, -3_600_000, 999, 0.5, 1000.5, '3600000', true]) {
+    const refused = await rpc(env, access, 'events/subscribe', subscription({ ttlMs }));
+    assert.equal(refused.body.error?.data?.reason, 'invalid_subscription_arguments', String(ttlMs));
+  }
+  assert.equal(seen.length, 0);
+  assert.equal(count(env, 'subscriptions'), 0);
+  const short = (await rpc(env, access, 'events/subscribe', subscription({ ttlMs: 1000 }))).body.result;
+  assert.ok(Date.parse(short.refreshBefore) - Date.now() <= 1000);
+  assert.ok((await rpc(env, access, 'events/subscribe', subscription({ ttlMs: null }))).body.result.id);
 });
 
 test('a second approved sign-in cannot see, remove, or inherit the first one\'s subscription', async t => {
@@ -242,6 +255,35 @@ test('a run that died while sending is picked up again after two minutes', async
   await tick(env, start + 3 * 60_000);
   assert.equal(events(seen).length, 1);
   assert.deepEqual(delivery(env, 'evt_stuck'), { state: 'delivered', status: 202, attempts: 2 });
+});
+
+test('unsubscribing after expiry cleanup removed the row still cancels its waiting wake, so resubscribing does not send it', async t => {
+  const { env, access } = await connected(), seen = fakeChatGPT(t);
+  const { id } = (await rpc(env, access, 'events/subscribe', subscription())).body.result;
+  await queued(env, id, 'evt_after_cleanup', Date.now());
+  env.DB.raw.prepare('DELETE FROM subscriptions WHERE id = ?').run(id);
+  assert.equal((await rpc(env, access, 'events/unsubscribe', { id })).body.error, undefined);
+  assert.equal(delivery(env, 'evt_after_cleanup').state, 'cancelled');
+  assert.equal((await rpc(env, access, 'events/subscribe', subscription())).body.result.id, id);
+  await tick(env, Date.now() + 60_000);
+  assert.equal(events(seen).length, 0);
+});
+
+test('a wake held by a narrowed callback host ages out after a day even while its subscription stays live', async t => {
+  const { env, access } = await connected(), seen = fakeChatGPT(t);
+  const { id } = (await rpc(env, access, 'events/subscribe', subscription())).body.result;
+  const now = Date.now(), later = now + 25 * 60 * 60_000;
+  env.DB.raw.prepare('UPDATE subscriptions SET expires_at = ?').run(later + 60 * 60_000);
+  env.DB.raw.prepare('UPDATE oauth_tokens SET expires_at = ?').run(later + 60 * 60_000);
+  await queued(env, id, 'evt_held', now);
+  env.CALLBACK_HOSTS = 'hooks.example.com';
+  await deliver(env, () => now + 60_000);
+  assert.deepEqual(delivery(env, 'evt_held'), { state: 'pending', status: null, attempts: 0 });
+  await deliver(env, () => later);
+  env.CALLBACK_HOSTS = 'connectors.api.openai.com';
+  await deliver(env, () => later);
+  assert.equal(events(seen).length, 0);
+  assert.equal(delivery(env, 'evt_held').state, 'cancelled');
 });
 
 test('an event whose subscription is gone is cancelled without calling out', async t => {

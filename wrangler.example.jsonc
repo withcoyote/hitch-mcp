@@ -3,6 +3,8 @@
   "name": "coyote-bridge-capy-example",
   "main": "dist/worker.js",
   "compatibility_date": "2026-11-01",
+  // Preview addresses would keep every uploaded version reachable, including one from before a security fix.
+  "preview_urls": false,
   "d1_databases": [
     { "binding": "DB", "database_name": "coyote-bridge-capy-example", "database_id": "00000000-0000-0000-0000-000000000000" }
   ],

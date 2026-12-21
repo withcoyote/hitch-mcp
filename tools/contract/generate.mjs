@@ -16,11 +16,11 @@ import { createHash } from 'node:crypto';
 import { randomBytes } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
-export const SOURCE = 'https://docs.capy.ai/openapi.json', CHECKED = '2026-12-13';
-export const DESCRIPTION_SHA256 = '104ffdaabad112fa1faae36f9b2dbe56d9b699caec7dd40046925128c4f77780';
-export const CONTRACT_SHA256 = 'af4e49f2b34fa6cc172165049dad124bafc5d2310658cbb4fd5ec36f61202d12';
+export const SOURCE = 'https://docs.capy.ai/openapi.json', CHECKED = '2026-12-19';
+export const DESCRIPTION_SHA256 = '333ec6cf2dde1204fa25ff5e40dfaa79f288fd63088248e108fb0b92f7f0abbe';
+export const CONTRACT_SHA256 = '3ef8e297902dc503c7f61597e79709104a1ed49f086c9d27f0231ffc45bc2353';
 const MAX_BYTES = 4 * 1024 * 1024, FETCH_MS = 30_000;
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 export const METHODS = new Set(['get', 'post', 'patch', 'put', 'delete']);
@@ -174,7 +174,7 @@ export function verify(target = TARGET, pinned = CONTRACT_SHA256) {
 export function writeContract(text, target = TARGET) {
   const temporary = target + '.' + process.pid + '.' + randomBytes(8).toString('hex') + '.tmp';
   try {
-    writeFileSync(temporary, text, { flag: 'wx', mode: 0o644 });
+    writeFileSync(temporary, text, { flag: 'wx', mode: 0o600 });
     renameSync(temporary, target);
   } catch { rmSync(temporary, { force: true }); fail('Could not write contracts/contract.json. Nothing was left behind.'); }
 }
@@ -215,7 +215,7 @@ export async function build({ openapi, policy, fields, fetcher, saveOpenapi, pin
   return text;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const args = process.argv.slice(2), at = args.indexOf('--openapi'), saveAt = args.indexOf('--save-openapi');
   try {
     if (args.filter(arg => arg === '--save-openapi').length > 1) fail('Give --save-openapi only once.');

@@ -263,6 +263,16 @@ test('expiry between batch statements rolls back both ownership and handoff canc
   assert.ok(db.prepare('SELECT expires_at FROM crew_workers WHERE id=?').get(TARGET).expires_at > Date.now());
 });
 
+test('a request Access never saw is refused with the setup step that fixes it', async t => {
+  const w = await fixture(t);
+  const bare = await ownerRecovery(new Request(ORIGIN + PATH), w.env), body = await bare.text();
+  assert.equal(bare.status, 403);
+  assert.match(body, /Put \/owner-recovery under the same Access application as \/approve/);
+  const forged = await w.get(null, 'a.b.c');
+  assert.equal(forged.status, 403);
+  assert.doesNotMatch(await forged.text(), /same Access application/, 'a rejected Access token is not a setup problem');
+});
+
 test('disabled recovery, missing Access settings and oversized forms fail closed', async t => {
   const w = await fixture(t), { values } = await w.preview();
   assert.equal((await w.post({ ...values, extra: 'x'.repeat(9000) })).status, 413);

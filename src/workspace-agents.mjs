@@ -1,4 +1,5 @@
 import { boundedText, canonical, randomToken, sha256hex } from './crypto.mjs';
+import { failure, toolResult } from './results.mjs';
 
 // This API runs a published workspace agent. It is not the personal ChatGPT UI
 // or the OpenAI Responses API, and its bearer credential is a different token.
@@ -22,8 +23,7 @@ const RUN_ERRORS = new Set(['dispatch_failed', 'run_failed']);
 const encoder = new TextEncoder();
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const keys = (value, allowed) => object(value) && Object.keys(value).every(key => allowed.includes(key));
-const result = value => ({ content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value });
-const failure = (code, details = {}) => ({ ...result({ error: { code, ...details } }), isError: true });
+const result = toolResult;
 
 // Configuration is deliberately all-or-nothing. A misspelled alias or malformed
 // channel never falls back to another agent, principal, or endpoint.

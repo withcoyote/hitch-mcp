@@ -1,0 +1,166 @@
+# Operate Hitch MCP
+
+Use this page once Hitch is deployed: to see what it is doing, fix a problem, upgrade a database or roll back. To set it up, see [INSTALL.md](../INSTALL.md).
+
+Each install has its own Worker and its own D1 database. Everything Hitch must remember lives in that database: sign-ins, subscriptions, the queue of wakes, each issue's last seen state and each watched thread's read position. A new version, a rollback or a restart keeps all of it.
+
+## Is it working?
+
+`GET /health` answers 200 with `"status":"ok"` while Hitch is working, and 503 with the reasons under `problems` while it is not. The answer is kept for 30 seconds. The `bridge_status` tool shows the same under `health`.
+
+Two kinds of failure look different from outside:
+
+- **The Worker does not run at all** (deleted, account problem, Cloudflare outage). Only an outside check can see this, as `/health` not answering.
+- **The Worker answers but is not working.** `/health` answers 503 and names the problem.
+
+One outside monitor on `/health` that alerts on anything but 200 covers both.
+
+Without a cron trigger and a subscription there is nothing to scan or send, so the scan and wake problems below cannot occur.
+
+## Owner pages
+
+Three pages sit behind your Cloudflare Access application and admit only `OWNER_EMAIL`. Their footers link to each other.
+
+### Connections (`/approve`)
+
+Approve a sign-in, see what is connected and revoke a connection.
+
+**Approving takes two steps.** Enter the pairing code from the client's sign-in page, or press that page's button. The review then shows the request behind the code: the app, the ChatGPT connector id or callback address, when it started and how many other sign-ins are waiting. The full callback address, client id and start time are under Technical details. Choose the profile if there are several, then confirm. Nothing is approved until you confirm.
+
+The review also says whether the sign-in started in the browser you are using. The button opens the review directly only in that browser. Anywhere else it only fills in the code, and the review warns you. Check the details against the sign-in you started.
+
+**Connections.** Below the code box the page lists every enabled profile with its kind (member or service user) and reach, and under each one the connections that still hold a live token, with app and dates. **Revoke…** shows the connection again and asks you to confirm. Revoking deletes that connection's tokens, and the client then needs a new approval.
+
+To disconnect everything at once you can still delete the rows of the `oauth_tokens` table by hand.
+
+**The picture.** The capybara at the top of the page carries one rider for each live connection: a robot for ChatGPT, a bird for Claude and a frog for any other client, with the longest-approved in front. Each connection in the list shows the same rider. The picture seats the five newest and counts the rest as “+N”. A connection approved in the last minute drops into its seat, and the picture stays still if your system asks for reduced motion.
+
+### Logs (`/owner/logs`)
+
+A read-only page. Look here before opening the Worker logs in the Cloudflare dashboard. It shows:
+
+- **Profiles:** each profile's health, last run, last scan, waiting wakes and any Capy pause.
+- **Uncertain and stuck writes:** writes whose answer was lost (uncertain) or that got no answer within two minutes (stuck).
+- **Events:** wakes (delivered, retrying, refused, failed, held, dropped), scans that woke something or went wrong, Capy errors and pauses, sign-in approvals, refusals and revokes, owner decisions on uncertain writes, and health changes.
+
+Filter events by profile, kind, status and time. They list newest first, 50 to a page, in UTC. Entries hold fixed labels, profile ids and counts. They never hold a key, token, pairing code, callback address, email or message text.
+
+Entries are deleted after 14 days and at most 20,000 are kept. The Worker prunes the log every hundredth entry it writes, and on each scheduled run if the cron trigger is set, so retention does not need the cron trigger. Scans and wakes are recorded only while the cron trigger runs. A database created before the log existed needs `migrations/0007-gateway-log.sql`; until then the page says no log exists yet.
+
+### Owner recovery (`/owner-recovery`)
+
+Only with `OWNERSHIP_ENABLED`. Here you record what happened to an uncertain write and recover work from a paused owner. See `ownership_operation_pending` below. With ownership off the page answers **Not available**.
+
+## Problems and what to do
+
+| Problem | Meaning | What to do |
+|---|---|---|
+| `no_enabled_identity` | No profile is usable. A key secret is missing, or `TARGET`, `ACTOR_ID`, `ACTOR_KIND` or `BRIDGE_IDENTITIES_JSON` is invalid. | Check `npx wrangler@4.172.1 secret list` and the settings in [INSTALL.md](../INSTALL.md#settings), then deploy again. |
+| `identity_unavailable` | An enabled profile cannot be used, usually because its key secret is missing. Other profiles keep working. | Set that profile's secret, or set the profile to `"enabled": false`. |
+| `identity_health_unavailable` | A profile's health could not be read from the database. | Check the D1 binding and the database, then the Worker's log. |
+| `subscription_lapsed` | A host task's subscription is missing, expired or disconnected. Other subscriptions for that event can still receive wakes. Unmatched records from older versions can warn for up to one hour past their recorded renewal time. | Re-save the task or have the assistant subscribe again. If asked to sign in, approve the code at `/approve`. If you retired the task on purpose, unsubscribe through its original connection if that is still active. Otherwise a new subscription to the same event clears the dead connection's warning. |
+| `schedule_stopped` | The scheduled run has not happened for five minutes. | Check that the Worker's cron trigger is `* * * * *`, and set it again if it is missing. |
+| `capy_unauthorized`, `capy_forbidden` | Capy refuses the profile's key. | Create a new key in Capy for that account (Settings, API) and set it as the profile's Worker secret (`CAPY_API_KEY` on a single-key install). Scans resume within ten minutes. |
+| `capy_rate_limited`, `capy_unavailable`, `capy_unreachable` | No scan has succeeded for ten minutes because Capy limited, refused or did not answer the calls. | Usually on Capy's side, so wait. If it persists, read the `scan` lines in the Worker's log. |
+| `scan_incomplete`, `scan_out_of_time` | No scan has succeeded for ten minutes. The last pass ran out of its forty seconds or found a repeated page cursor within that pass. | Check the `scan` entries. Slow responses, a backlog or an unsettled message can delay progress. Investigate if the same problem persists. |
+| `scan_failed` | For ten minutes every scan has stopped for a reason Hitch did not expect. | The fault is inside Hitch. Read the Worker's log and investigate; waiting is not expected to clear it. |
+| `scan_stale` | No scan has succeeded for ten minutes and the last result gives no reason. | Read the `scan` lines in the Worker's log. |
+| `deliveries_failing` | ChatGPT did not accept the latest wake, or a wake is on its third attempt or later. | Check that the task still exists in ChatGPT. A wake gets six attempts over about 85 minutes. The problem clears when a wake is accepted, or a day after the last refusal. |
+| `watch_unreadable` | A watched thread is gone, or the profile can no longer read it. | Have the assistant remove the watch (`bridge_thread_watch_remove`), or restore its access. |
+| `ownership_operation_pending` on a thread or issue (ownership only) | A write or create through Hitch timed out or got an unreadable answer. Hitch cannot tell whether Capy applied it, so that work stays fenced. The answer, and the answer to a replay of the same request, carries `writeMayHaveSucceeded: true`. A replay of a request Capy refused answers `ownership_operation_not_applied` instead. Hitch never retries either on its own. | Ten minutes after it started, it appears under Unresolved writes on `/owner-recovery`. Check the thread or issue in Capy, then record on that page what happened: applied or not applied, and for a create, the new item's id, which Hitch reads back from Capy. A write recorded as not applied can still land later. |
+
+The Worker's log gets one `degraded` line when a problem starts or changes and one `recovered` line when it ends, and nothing in between.
+
+If Capy holds a message while device access is pending, Hitch marks the write as uncertain. Do not retry it or send a replacement. Check the original message in Capy. With `OWNERSHIP_ENABLED`, the uncertain write also blocks later owned writes to that thread. Hitch has no automatic way to reconcile or unlock a held send, and resolving device access in Capy does not clear that state in Hitch. An assistant should stop and report the original receipt to you; see `ownership_operation_pending` above. This rule covers Capy API writes. An HTTP refusal of a direct storage `PUT` during an upload still returns `storage_upload_failed`.
+
+## What is kept
+
+- **Kept across restarts, deploys and rollbacks:** read positions, issue states, queued wakes and their attempt counts. A run that died mid-send is picked up after two minutes.
+- **Usually found late, not lost:** the saved positions do not move while Capy is unreachable, the schedule is stopped or the subscription has lapsed, so later scans start from them. There is no guarantee that the first scan catches up or that nothing is ever missed. A scan reads at most eight issues and eight threads and stops after forty seconds, so a backlog takes several scans. How fairly a large backlog is worked through has not been established.
+- **Kept for a day:** a wake still waiting when its subscription lapses is held, and sent when the task subscribes again with the same callback. After a day it is dropped.
+- **Not kept:** a wake still waiting when the task unsubscribes is cancelled.
+
+`last_ok_scan` records a successful bounded pass. A thread can still have pages left to read, and another pass may check different watches. Cursor checks cover pages read together within one pass, so a cycle that spans several runs can go undetected even while health reports success.
+
+## Upgrading
+
+A new install runs `schema.sql` once and needs nothing else. This section is for a database created by an earlier build.
+
+The database has no version number. Read its actual tables and columns first. Before any change:
+
+1. Take a D1 Time Travel bookmark.
+2. Stop the cron trigger and wait for running requests to finish.
+
+Apply a file with:
+
+```sh
+npx wrangler@4.172.1 d1 execute <database> --remote --file=migrations/0004-requested-identity.sql
+```
+
+### Migrations for this version
+
+| File | Needed | What it does |
+|---|---|---|
+| `migrations/0004-requested-identity.sql` | **Required, before you deploy.** Every database created before this version, single-key installs included. | Adds the nullable `oauth_requests.requested_identity_id` column, which stores the profile a sign-in asked for. Without it both `/authorize` and `/approve` fail, so no sign-in can start or be approved. The previous Worker keeps working with the column added. A second run fails with "duplicate column name" and changes nothing. |
+| `migrations/0005-indexes.sql` | Optional. | Adds two read indexes that `schema.sql` gives new installs: one for looking up a connection's live tokens, one for the hourly per-source wake cap. The Worker answers the same without them, reading more rows. Apply before or after deploying, once 0002 has run (one index uses its `deliveries.identity_id` column). Safe to run again. |
+| `migrations/0006-bridge-posts.sql` | Recommended. | Adds the `bridge_posts` table, where the Worker records the id of each thread message a profile posts with `capy_message_send`. Capy's thread messages carry no author, so this is how Hitch keeps its own posts from waking a thread watch or coming back to an owner as work feedback. Until it is applied, sends still succeed (each logs `bridge_post_unrecorded`) and every thread message wakes as before. Apply before or after deploying. Safe to run again. The scheduled run deletes records after thirty days. |
+| `migrations/0007-gateway-log.sql` | Recommended. | Adds the `gateway_log` table behind `/owner/logs`. Until it is applied the Worker records nothing there and the page says so; nothing else changes. Apply before or after deploying. Safe to run again. |
+
+### Older databases
+
+| Files | Role |
+|---|---|
+| `migrations/0001-dot2.sql` | Historical upgrade for the schema from before Dot 2. Skip it if the database already has the Dot 2 changes. |
+| `migrations/single-endpoint.json` | The ordered plan for one specific Dot 2 starting state, named in the file. Apply once, in order: `identities-schema.sql`, `migrations/0002-legacy-identities.sql`, `ownership-schema.sql`, `owned-creation-schema.sql`, `work-feedback-schema.sql`, then `migrations/0004` to `0007`. Do not reapply `0001-dot2.sql` or rerun the legacy grant backfill after several profiles are in use. |
+| `crew-connection-delegation-schema.sql` | An optional feature outside v0.1. Leave it unapplied on a standard install. |
+
+These upgrades change primary keys, so the Worker version from before an upgrade cannot run against the upgraded database. Restoring the bookmark is the only way back, and it discards whatever was written after it.
+
+The [migration test](../tests/dot2-migration.test.mjs) applies the historical Dot 2 migration and the ordered plan to a synthetic database, checks retained records, compares table columns with a fresh install and checks that every fresh-install index exists. The [legacy identity tests](../tests/legacy-identity-isolation.test.mjs) also check retained ciphertext. These cover specific upgrade sequences. They do not establish that every standalone fragment has been exercised or can be applied in any order.
+
+## Rolling back
+
+1. In the Cloudflare dashboard, open the Worker, then Deployments. Choose the previous version and deploy it at 100%. Settings and the database are not touched.
+2. Check that `/health` answers 200.
+
+Roll back only to a version built for the same database schema. After any upload, the version before it can keep answering requests for about a minute.
+
+Rolling back to v0.1.2 is safe. It ignores the newer `renew_sub:` records, so it cannot report lapses that only those records know about. After rolling forward, a subscription you removed on purpose during the rollback may show `subscription_lapsed`. Unsubscribe again through its original connection to clear it.
+
+## Compatibility
+
+**Capy.** This version is pinned to the Capy API description fetched on 2026-12-19 and covers the parts of [Capy 0.12](https://capy.ai/changelog/0.12.0) used for conversations and handoffs. [contracts/PROVENANCE.md](../contracts/PROVENANCE.md) has the pins. When Capy publishes a newer description, `--fetch` stops until a release is qualified against it. A build pinned to an older description needs a matching local copy.
+
+**Clients.**
+
+| Client | Sign-in | Status |
+|---|---|---|
+| ChatGPT custom MCP connectors | Built in. | Live reads verified through an existing approved connection on public revision `1f1d2ee` on 13 December 2026. A fresh sign-in is still unverified. |
+| Claude (`claude.ai` custom connectors) | Built in, off unless `OAUTH_CLIENTS` names it. | Connected to the author's own deployment of an earlier private build on 10 December 2026. With v0.1.0, sign-in, approval and token issue were verified on a test deployment the same day, with no Capy read. |
+| Any other remote MCP client | Only at addresses listed in `OAUTH_REDIRECT_URIS`. | Exercised by the test suite with stand-in clients only. No real client has been tried. |
+
+Event subscriptions, wakes and changes to the thread watch list are offered to ChatGPT only. Two things are narrower than in early builds: a client other than ChatGPT can no longer add or remove thread watches, and removing a client from the settings now stops its pending sign-ins and token refreshes as well as its tool calls.
+
+## What has been verified
+
+`npm run verify` proves the code against stand-ins. The tests use synthetic Capy responses and a local stand-in for D1. The smoke test runs the compiled `dist/worker.js` in Node with in-memory SQLite, an ephemeral signing key and a mock for Cloudflare Access. It checks anonymous denial, two-step approval and PKCE, ChatGPT JSON and Claude event-stream responses, tool visibility, an idle scheduler tick and client suspension. A pass does not establish hosted behaviour, live Capy access or wake delivery.
+
+| Date (2026) | What was checked | What it did not cover |
+|---|---|---|
+| 19 December | Full local verify against the 2026-12-19 description on Node 24.22.3. | Node 22.13, and anything hosted or live. |
+| 13 December | Full local verify at revision `1f1d2ee` on Node 22.13.0 and 24.24.0. | Anything hosted or live. |
+| 13 December | Hosted read check: revision `1f1d2ee508d0f47e7d13733fcd9b9be930b3175a` deployed to the author's existing Worker. The active module matched its reviewed build. Health and OAuth metadata answered, anonymous MCP requests were refused, the existing approved ChatGPT connection read `bridge_status` and the live Capy model catalog, and a later scheduled scan reported success. No migration was needed. | A fresh ChatGPT sign-in, any write, a new subscription, and whether a chat woke. |
+| 10 December | v0.1.0 on a test Worker at `workers.dev`, deployed with Wrangler 4.172.1, with D1, secrets and Access: health and approval routes, then Claude sign-in, owner approval, token issue and a status call. The test infrastructure was removed afterwards. | Capy calls (no key was installed), ChatGPT, and the current two-step approval; v0.1.0 approved in one step. |
+| Before v0.1.0 | Earlier private builds: daily ChatGPT use, live Capy reads and writes, and wakes with ChatGPT only. | The public package. None of this was repeated on a fresh install. |
+
+Not yet tried anywhere:
+
+- several profiles on a hosted Worker, and a live Capy service user;
+- a fresh ChatGPT sign-in through the current two-step approval;
+- wakes on a fresh install, and an ordinary ChatGPT chat taking a turn because of one;
+- a real third client, a desktop client, or any client's skill loading;
+- hosted D1 under concurrent requests (handled by design, with no automated test against the hosted service);
+- several profiles in one scheduled invocation against Cloudflare's limits;
+- the user-id lookup in INSTALL.md step 4 on a live account.
+
+When you check something new, record the exact revision, environment and scope, without private data. Releases are listed at <https://github.com/withcoyote/hitch-mcp/releases>.

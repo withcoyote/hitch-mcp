@@ -1,6 +1,6 @@
 # Optional skills
 
-Six short instruction files for common ways of using this connector with Capy captains from ChatGPT (see also [docs/guide-run-captains-from-chatgpt.md](../docs/guide-run-captains-from-chatgpt.md)). They are plain text: no scripts, no settings, nothing installed by the Worker. They give an assistant a procedure to follow with the tools the connector already offers. They grant no access and change nothing about what the connector can do.
+Six short instruction files for common ways of using Hitch with Capy Captains from ChatGPT (see also the [guide](../docs/guide.md)). They are plain text: no scripts, no settings, nothing installed by the Worker. They give an assistant a procedure to follow with the tools the connector already offers. They grant no access and change nothing about what the connector can do.
 
 | Skill | Use it to |
 |---|---|
@@ -31,8 +31,6 @@ Then ask in your own words, for example:
 > Evaluate my captain’s last 20 tasks; separate done status from actual outcomes. Read-only.
 
 > Turn these evaluation findings into a small regression test and proposed workflow improvement.
-
-See the [evaluation guide](../docs/agent-evals.md) for the optional dependency-free offline reducer and synthetic demo.
 
 ## What to expect
 

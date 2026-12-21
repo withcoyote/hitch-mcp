@@ -2,13 +2,15 @@
 import { open, randomToken, signWebhook } from './crypto.mjs';
 import { identityEnabled, identityId, projectAllowed } from './identities.mjs';
 import { clientProfile, clientProfileOfGrant } from './oauth.mjs';
+import { callbackHosts, permittedCallback } from './callbacks.mjs';
+import { logEvent } from './gateway-log.mjs';
 
 const CALLBACK_MS = 10_000, STUCK_MS = 2 * 60_000, WAKES_PER_HOUR = 12, PER_RUN = 20, HOLD_MS = 24 * 60 * 60_000;
 // Both timestamps are supplied from the current clock. Stored rows alone do not
 // establish permission: expiration and a revoked OAuth grant stop delivery even
 // when the scheduled cleanup has not run. Renewal can make a held row due again.
 // Current callback and client policy is enforced before admission and dispatch.
-// A removed or disabled destination stays pending without spending an attempt;
+// A removed or disabled destination or project stays pending without spending an attempt, for a day at most;
 // unsubscribe or grant revocation also stops delivery through the live SQL fence.
 const SUBSCRIBED = `EXISTS (SELECT 1 FROM subscriptions s WHERE s.id = deliveries.sub
   AND s.identity_id = deliveries.identity_id AND s.expires_at > ?
@@ -53,7 +55,6 @@ export function projectScope(env, expression) {
 // Enrollment checked the callback against the policy of that moment. Dispatch checks today's:
 // a destination removed from CALLBACK_HOSTS, or ChatGPT removed from OAUTH_CLIENTS, gets nothing.
 // Waiting rows are held without an attempt and lapse with their subscription.
-const callbackHosts = env => String(env.CALLBACK_HOSTS ?? '').split(',').map(v => v.trim()).filter(Boolean);
 const chatgptEnabled = env => clientProfile(['https://chatgpt.com/connector_platform_oauth_redirect'], env) === 'chatgpt';
 // The subscription's own sign-in must still belong to an enabled ChatGPT client. A grant whose
 // client is unknown, missing, or no longer enabled gets nothing, whatever the Worker-wide setting.
@@ -61,13 +62,7 @@ async function chatgptGrant(env, sub, identity, clock) {
   const held = await env.DB.prepare('SELECT grant_id FROM subscriptions WHERE id = ? AND identity_id = ?').bind(sub, identity).first();
   return Boolean(held?.grant_id) && await clientProfileOfGrant(env, held.grant_id, clock()) === 'chatgpt';
 }
-export function callbackPermitted(env, value) {
-  try {
-    const url = new URL(value);
-    return typeof value === 'string' && value === url.href && value.length <= 2048 && url.protocol === 'https:' && !url.port &&
-      !url.username && !url.password && !url.hash && callbackHosts(env).includes(url.hostname) && chatgptEnabled(env);
-  } catch { return false; }
-}
+const callbackPermitted = (env, value) => permittedCallback(value, env) !== null && chatgptEnabled(env);
 // Ineligible rows are left out before the per-run limit, so they cannot crowd out a wake that
 // may be sent. A profile holds a handful of subscriptions; grants past this bound are not sent to.
 const GRANTS_CHECKED = 16;
@@ -85,6 +80,17 @@ async function destinationScope(env, identity, now) {
 }
 
 const sourceKind = event => event?.name === 'capy.thread.mention' ? 'thread' : event?.name === 'capy.issue.activity' ? 'issue' : null;
+const sourceKindOf = body => { try { return sourceKind(JSON.parse(body)) ?? 'event'; } catch { return 'event'; } };
+
+// One log line for a wake that was tried or held, in the owner's log. A cancelled wake was withdrawn, not tried.
+// what names the kind of wake, from a fixed list. A wake that ends failed or not_sent without an attempt could not
+// be signed (legacy wakes say not_sent, crew wakes failed); only a wake left pending without an attempt was held.
+export function logWake(env, state, attempted, status, attempts, what) {
+  const outcome = state === 'pending' ? (attempted ? 'retrying' : 'held') : state === 'not_sent' ? 'failed' : state;
+  const reason = attempted ? (status === null ? 'no_answer' : 'http_' + status) : state === 'not_sent' || state === 'failed' ? 'signing_failed' : 'held_by_policy';
+  if (state === 'cancelled') return;
+  return logEvent(env, { kind: 'wake', status: outcome, reason, detail: what + (attempted ? ' · attempt ' + attempts : '') });
+}
 const STORED_KIND = "COALESCE(deliveries.source_kind, CASE json_extract(deliveries.body, '$.name') WHEN 'capy.thread.mention' THEN 'thread' WHEN 'capy.issue.activity' THEN 'issue' END)";
 const STORED_PROJECT = "json_extract(deliveries.body, '$.data.projectId')";
 
@@ -124,7 +130,8 @@ export function queue(env, event, source, subs, now, lease, watch = null) {
 // just deferred is not sent early. No answer, a timeout, 408, 429 and 5xx are retried; any other refusal is
 // final. A wake is a prompt to re-read the source, so a retry after an answer that was lost may wake the task
 // twice rather than not at all. A wake whose subscription ran out is kept, unsent and with no attempt used, for
-// the task to subscribe again, and dropped after a day; unsubscribing cancels what was waiting at once.
+// the task to subscribe again, and any wake still waiting after a day is dropped, whether its subscription lapsed or
+// a narrowed callback or project policy held it; unsubscribing cancels what was waiting at once.
 // A wake whose watch has been removed is cancelled instead of sent. Decryption
 // and signing happen BEFORE the final database fence. That fence checks the
 // current subscription, expiry, live OAuth grant, watch, claim and signing-key
@@ -140,12 +147,16 @@ export function queue(env, event, source, subs, now, lease, watch = null) {
 export async function deliver(env, clock) {
   if (!identityEnabled(env)) return 0;
   const identity = identityId(env);
+  // Every write below touches only this profile's 'pending' or 'sending' rows, and only those can be sent. With none
+  // there is nothing to recover, cancel, expire or send, so an idle run stops after one indexed read.
+  if (!await env.DB.prepare("SELECT 1 FROM deliveries WHERE identity_id = ? AND state IN ('pending', 'sending') LIMIT 1").bind(identity).first()) return 0;
   const start = clock();
   await env.DB.prepare("UPDATE deliveries SET state = 'pending', claim = NULL, updated_at = ? WHERE identity_id = ? AND state = 'sending' AND updated_at <= ?").bind(start, identity, start - STUCK_MS).run();
   await env.DB.prepare("UPDATE deliveries SET state = 'cancelled', claim = NULL, updated_at = ? WHERE identity_id = ? AND state = 'pending' AND NOT " + STANDING).bind(clock(), identity).run();
   const expireAt = clock();
-  await env.DB.prepare("UPDATE deliveries SET state = 'cancelled', updated_at = ? WHERE identity_id = ? AND state = 'pending' AND created_at <= ? AND NOT " + SUBSCRIBED)
-    .bind(expireAt, identity, expireAt - HOLD_MS, expireAt, expireAt).run();
+  const dropped = (await env.DB.prepare("UPDATE deliveries SET state = 'cancelled', updated_at = ? WHERE identity_id = ? AND state = 'pending' AND created_at <= ?")
+    .bind(expireAt, identity, expireAt - HOLD_MS).run()).meta?.changes;
+  if (dropped) await logEvent(env, { kind: 'wake', status: 'dropped', reason: 'held_a_day', detail: dropped + (dropped === 1 ? ' wake' : ' wakes') + ' still waiting after a day' });
   const destination = await destinationScope(env, identity, clock());
   const dueAt = clock();
   const free = unowned(env, STORED_KIND, 'deliveries.source'), project = projectScope(env, STORED_PROJECT);
@@ -211,7 +222,10 @@ export async function deliver(env, clock) {
         WHERE event_id = ? AND sub = ? AND identity_id = ? AND claim = ? AND state IN ('sending','cancelled') RETURNING state, status, attempts`)
       .bind(Number(attempted), state, Number(attempted), status, Number(reserved && !attempted),
         state === 'pending' ? done + wait * 60_000 : done, done, id, sub, identity, claim).first();
-    if (finished) console.log(JSON.stringify({ event: 'delivery', id, state: finished.state, status: finished.status, attempt: finished.attempts }));
+    if (finished) {
+      console.log(JSON.stringify({ event: 'delivery', id, state: finished.state, status: finished.status, attempt: finished.attempts }));
+      await logWake(env, finished.state, attempted, status, finished.attempts, sourceKindOf(claimed.body) + ' wake');
+    }
   }
   return due.length;
 }

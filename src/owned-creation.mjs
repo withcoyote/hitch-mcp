@@ -4,7 +4,8 @@
 import { canonical, randomToken, sha256hex } from './crypto.mjs';
 import { identityEnabled, projectAllowed } from './identities.mjs';
 import { OwnershipError, OWNERSHIP_LIMITS, ownershipAuthority, authenticateOwnershipAuthority,
-  ownershipAuthorizationSql as AUTH, ownershipAuthorizationValues as authValues, ownershipRecord } from './ownership.mjs';
+  ownershipAuthorizationSql as AUTH, ownershipAuthorizationValues as authValues, ownershipRecord,
+  OWNER_RESOLUTION_MIN_AGE_MS } from './ownership.mjs';
 
 const MAX_CREATIONS = 8192, MAX_PER_WORKER = 256;
 const OPEN = "('admitted','dispatched','uncertain')";
@@ -104,7 +105,7 @@ async function finish(env, e, state, code, status = null) {
 }
 
 const BEFORE_FETCH = new Set(['tool_not_enabled', 'bridge_has_no_capy_key', 'field_not_permitted', 'invalid_arguments',
-  'invalid_resource_id', 'assistant_identity_conflict', 'project_not_permitted', 'operation_not_project_scoped']);
+  'invalid_resource_id', 'assistant_identity_conflict', 'model_check_unavailable', 'project_not_permitted', 'operation_not_project_scoped']);
 function definitiveRefusal(result) {
   if (result?.isError !== true) return null;
   const error = result.structuredContent?.error;
@@ -134,7 +135,7 @@ async function createdResource(env, grant, e, result, verifyCreated) {
   return canonicalCreated(e.row, candidate);
 }
 
-async function bindCreated(env, row, created, authorization, evidenceHash = null) {
+async function bindCreated(env, row, created, authorization, evidenceHash = null, code = null) {
   const r = canonicalCreated(row, created), at = Date.now();
   await env.DB.batch([
     sql(env, `INSERT OR IGNORE INTO ownership_resources
@@ -143,9 +144,9 @@ async function bindCreated(env, row, created, authorization, evidenceHash = null
       WHERE ${authorization.where} AND c.state IN ('dispatched','uncertain')
         AND (SELECT COUNT(*) FROM ownership_resources WHERE namespace=c.namespace)<? AND (SELECT COUNT(*) FROM ownership_resources)<?`,
     r.id, r.ref, at, at, ...authorization.values, OWNERSHIP_LIMITS.resources, OWNERSHIP_LIMITS.globalResources),
-    sql(env, `UPDATE ownership_creations AS c SET state='applied',resource_id=?,resource_ref=?,failure_code=NULL,upstream_status=NULL,
+    sql(env, `UPDATE ownership_creations AS c SET state='applied',resource_id=?,resource_ref=?,failure_code=?,upstream_status=NULL,
       evidence_hash=?,settled_at=?,updated_at=? WHERE ${authorization.where} AND c.state IN ('dispatched','uncertain') AND changes()=1`,
-    r.id, r.ref, evidenceHash, at, at, ...authorization.values),
+    r.id, r.ref, code, evidenceHash, at, at, ...authorization.values),
     // This guard deliberately uses the stable private intent, not live authority: authority
     // may expire between the INSERT and settlement. That must roll back the new owner too.
     sql(env, `UPDATE ownership_creations SET state=NULL WHERE id=? AND namespace=? AND token_hash=?
@@ -229,6 +230,53 @@ export async function reconcileOwnedCreation(env, grant, proof, creationId, read
     WHERE ${authorization.where} AND c.state IN ('dispatched','uncertain')`, evidence, a.at, a.at, ...authorization.values).run();
   if (changed.meta.changes !== 1) refuse('ownership_reconciliation_refused');
   return output({ bridge_creation: receipt({ ...row, state: 'not_applied' }) });
+}
+
+// Owner resolution for the browser route in ownership-recovery.mjs ONLY, after Cloudflare Access has
+// verified the bridge owner; never an MCP tool or a caller's claimed outcome. It records the owner's
+// decision (failure_code 'owner_resolved') on one 'uncertain' row at the exact reviewed version, once
+// the bridge's own request has long ended. It never repeats the create. 'applied' binds the item the
+// owner named, after the route verified it in Capy, to the worker that asked for the create.
+const NOW = "(CAST(strftime('%s','now') AS INTEGER)*1000+CAST(substr(strftime('%f','now'),4,3) AS INTEGER))";
+const NAMESPACE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/;
+const uncertainSelect = `SELECT id,namespace,project_id,identity_id,worker_id,operation,resource_kind,created_at,dispatched_at,
+  updated_at,COALESCE(dispatched_at,created_at) AS started_at FROM ownership_creations`;
+const space = namespace => typeof namespace === 'string' && NAMESPACE.test(namespace) ? namespace : refuse('ownership_invalid_arguments');
+
+export async function listUncertainCreations(env, namespace, limit = 50) {
+  const { results } = await sql(env, uncertainSelect + ` WHERE namespace=? AND state='uncertain' ORDER BY started_at, id LIMIT ?`,
+    space(namespace), Math.min(Math.max(1, limit | 0), 100)).all();
+  return results ?? [];
+}
+
+export async function uncertainCreation(env, namespace, creationId) {
+  if (!validId(creationId)) refuse('ownership_invalid_arguments');
+  return sql(env, uncertainSelect + ` WHERE id=? AND namespace=? AND state='uncertain'`, creationId, space(namespace)).first();
+}
+
+/** expected is the row the owner reviewed; created is the route's Capy-verified item for 'applied'. */
+export async function ownerResolveUncertainCreation(env, namespace, expected, decision, created = null) {
+  if (!object(decision) || !['applied', 'not_applied'].includes(decision.outcome) || typeof decision.owner !== 'string' ||
+    !Number.isSafeInteger(decision.valid_until) || !Number.isSafeInteger(expected?.updated_at) || !validId(expected?.creation_id) ||
+    (decision.outcome === 'applied') !== (created !== null)) refuse('ownership_invalid_arguments');
+  const row = await sql(env, 'SELECT * FROM ownership_creations WHERE id=? AND namespace=?', expected.creation_id, space(namespace)).first();
+  if (row?.state !== 'uncertain' || row.updated_at !== expected.updated_at || row.project_id !== expected.project_id ||
+    row.resource_kind !== expected.resource_kind) refuse('ownership_resolution_refused');
+  const at = Date.now();
+  const evidence = await sha256hex(canonical({ resolution: 'owner_resolved', outcome: decision.outcome, owner: decision.owner,
+    resource: created, at }));
+  const authorization = { where: `c.id=? AND c.namespace=? AND c.state='uncertain' AND c.updated_at=? AND c.project_id=?
+    AND c.resource_kind=? AND COALESCE(c.dispatched_at,c.created_at)<=? AND ?>MAX(?,${NOW})`,
+  values: [row.id, row.namespace, row.updated_at, row.project_id, row.resource_kind, at - OWNER_RESOLUTION_MIN_AGE_MS, decision.valid_until, at] };
+  if (decision.outcome === 'applied') {
+    // An item that already has an owner, or a late expiry, aborts the whole batch.
+    try { return receipt(await bindCreated(env, row, created, authorization, evidence, 'owner_resolved')); }
+    catch { refuse('ownership_resolution_refused'); }
+  }
+  const changed = await sql(env, `UPDATE ownership_creations AS c SET state='not_applied',failure_code='owner_resolved',
+    evidence_hash=?,settled_at=?,updated_at=? WHERE ${authorization.where}`, evidence, at, at, ...authorization.values).run();
+  if (changed.meta.changes !== 1) refuse('ownership_resolution_refused');
+  return receipt({ ...row, state: 'not_applied' });
 }
 
 export const creationProofSchema = { type: 'object', properties: {

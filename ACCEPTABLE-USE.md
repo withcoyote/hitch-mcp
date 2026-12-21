@@ -2,7 +2,7 @@
 
 This page describes the configuration this project supports and the responsibilities that the providers' own terms place on whoever runs it. **It is guidance, not a licence condition.** The code is under the MIT licence in [LICENSE](LICENSE), unchanged and with no added restrictions; nothing here limits what that licence allows.
 
-This project is a complementary connector: it lets an assistant you already use call the Capy API on your behalf, through your own deployment. It does not replace either product and is not a hosted service.
+Hitch is a complementary connector. It lets an assistant you already use call the Capy API on your behalf, through your own deployment. It does not replace either product and is not a hosted service.
 
 The supported way to use it:
 
@@ -20,6 +20,6 @@ Not supported by this release:
 - Health information, payment card data or other regulated data, and credentials or data you have no right to share.
 - A public or shared hosted service, or an app-directory listing. This release is for self-hosting only.
 
-The defaults follow from this: a private D1 database, secrets only in Cloudflare secret bindings, the approval page behind Cloudflare Access, no public debug or log endpoint, no schedule, no callback host, and delegation, ownership and continuity features off.
+The defaults follow from this: a private D1 database, secrets only in Cloudflare secret bindings, the owner pages behind Cloudflare Access, no public debug or log endpoint, no schedule, no callback host, and delegation, ownership and continuity features off.
 
 This is guidance for operators, not legal advice and not a compliance certification.

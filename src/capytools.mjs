@@ -6,6 +6,9 @@ import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/server/valida
 import contract from '../contracts/contract.json' with { type: 'json' };
 import { projectOperationOffered, restrictedIdentity } from './capy-access.mjs';
 import { boundedText, unb64 } from './crypto.mjs';
+import { identityId } from './identities.mjs';
+import { failure, toolResult } from './results.mjs';
+import { recordBridgePost } from './bridge-posts.mjs';
 
 const ORIGIN = 'https://api.capy.ai', MAX_BYTES = 1_000_000, MAX_ERROR_BYTES = 65_536, TIMEOUT_MS = 30_000, UPLOAD_MS = 60_000;
 // The largest file that can be sent inside one tool call. A larger file goes through capy_files_prepare_upload.
@@ -25,7 +28,7 @@ const DELIVERY = ['queue', 'steer'];
 // Fields excluded from the ordinary tools. Only dock and device can be enabled by the
 // operator, with the narrower schemas below. These checks also apply before dispatch.
 const GATED = {
-  'threads.create': ['environmentVariables', 'authorId', 'visibility', 'personal', 'device', 'dock', 'machineSize', 'model', 'pullRequestAuthor'],
+  'threads.create': ['environmentVariables', 'authorId', 'visibility', 'personal', 'device', 'dock', 'pullRequestAuthor'],
   'issues.create': ['visibility', 'createdAt', 'updatedAt'],
   'issues.update': ['visibility'],
   'messages.send': ['model', 'editOf', 'switchTo', 'pullRequestAuthor'],
@@ -52,6 +55,16 @@ export const OPERATIONS = new Set([
 const ID_INPUT = { type: 'string', pattern: RESOURCE_ID.source };
 const isId = value => typeof value === 'string' && RESOURCE_ID.test(value);
 const targetsEnabled = env => env.CAPY_EXECUTION_TARGETS_ENABLED === 'true' && !restrictedIdentity(env);
+// Choosing a new thread's model or cloud machine size can spend Capy credits or larger machines, so the operator opts in:
+// "true" for every profile, or a JSON array of the profile IDs that may choose. Anything else leaves both fields out.
+export function threadChoiceEnabled(env) {
+  if (env.CAPY_THREAD_CHOICE_ENABLED === 'true') return true;
+  try {
+    const ids = JSON.parse(env.CAPY_THREAD_CHOICE_ENABLED);
+    return Array.isArray(ids) && ids.includes(identityId(env));
+  } catch { return false; }
+}
+const CHOICE_NOTE = ' Optional model and machineSize choose what it runs on; a model is checked against capy_models_list first.';
 const DOCK_INPUT = { ...ID_INPUT, description: 'An approved dock or pool ID from capy_docks_list. Omit to leave placement unchanged.' };
 // Keep the two workspace shapes from the reviewed contract. A paired device is distinct
 // from an organization dock. No bridge tool enumerates paths or pairs a new device.
@@ -65,6 +78,16 @@ for (const branch of DEVICE_INPUT.properties.workspace.anyOf) {
   if (fields.repos) fields.repos.items = text;
 }
 const validDevice = new CfWorkerJsonSchemaValidator().getValidator(DEVICE_INPUT);
+// A model for a new thread, checked against this connection's model catalog before Capy is asked. Only the
+// mode flags the catalog reports per model are offered, so each one can be checked.
+const MODEL_INPUT = structuredClone(contract.schemas[contract.operations.find(op => op.operation_id === 'threads.create')
+  .body.properties.model.$ref.replace('#/$defs/', '')]);
+MODEL_INPUT.description = 'Optional. A model from capy_models_list, with an optional reasoningMode it lists and only the fast, pro or ultrafast modes it supports. Omit to use the connection’s default model. Checked against the model catalog before the thread is created; an unavailable choice creates nothing.';
+MODEL_INPUT.properties.modelId = { type: 'string', minLength: 1, maxLength: 191, pattern: '^[A-Za-z0-9._:/-]+$' };
+MODEL_INPUT.properties.modes = { ...MODEL_INPUT.properties.modes, properties: Object.fromEntries(['fast', 'pro', 'ultrafast'].map(flag => [flag, { type: 'boolean' }])) };
+const validModel = new CfWorkerJsonSchemaValidator().getValidator(MODEL_INPUT);
+// A catalog may list reasoning modes newer than the pinned description; only the ones a thread can be created with are offered.
+const REASONING_MODES = MODEL_INPUT.properties.reasoningMode.enum;
 const pathId = name => ({ name, in: 'path', required: true, schema: ID_INPUT });
 const AUTOMATION = pathId('automationId'), CAPTAIN = pathId('captainId');
 const REPO = { type: 'string', maxLength: 140, pattern: '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' };
@@ -113,8 +136,8 @@ function automationEditReceipt(data, { automationId, dock }) {
   return typeof id === 'string' && id === automationId && typeof projectId === 'string' && projectId.length > 0 && typeof name === 'string'
     && (typeof description === 'string' || description === null) && typeof enabled === 'boolean' && typeof deleted === 'boolean' ? summary : null;
 }
-// Capy's answers about models and runs are cut down to fixed fields: no billing connection, routing, run thread
-// or failure text. An answer that is not in the expected shape is not passed on.
+// Capy's answers about models and runs are cut down to fixed fields: no billing connection name, run thread or
+// failure text. A model's billing route is reduced to who pays. An answer that is not in the expected shape is not passed on.
 const STATUS = /^[a-z_]{1,32}$/, time = value => typeof value === 'string' ? value : null;
 function dockCatalog({ docks, pools }) {
   if (!Array.isArray(docks) || !docks.every(d => isId(d?.id) && typeof d.name === 'string'
@@ -129,9 +152,34 @@ function dockCatalog({ docks, pools }) {
   if (pools) result.pools = pools.map(({ id, name, dockIds, onlineCount, default: primary }) => ({ id, name, dockIds, onlineCount, default: primary }));
   return result;
 }
+const PAID_BY = { member_seat: 'connected_subscription', member_credential: 'member_key', org_credential: 'organization_key', capy: 'capy_credits' };
+const DEFAULT_SOURCES = ['personal', 'service_user', 'slack', 'linear', 'org', 'platform'];
+const MODEL_FLAGS = ['fast', 'pro', 'ultrafast'];
+const isModel = model => typeof model?.id === 'string' && typeof model.name === 'string' && typeof model.route === 'string'
+  && Array.isArray(model.reasoningModes) && model.reasoningModes.every(mode => typeof mode === 'string' && mode.length <= 64)
+  && MODEL_FLAGS.every(flag => typeof model[flag] === 'boolean');
 function modelCatalog(data) {
-  if (!Array.isArray(data.items) || !data.items.every(model => typeof model?.id === 'string' && typeof model.name === 'string')) return null;
-  return { items: data.items.map(({ id, name }) => ({ id, name })), default: typeof data.default?.modelId === 'string' ? { modelId: data.default.modelId } : null };
+  if (!Array.isArray(data.items) || !data.items.every(isModel)) return null;
+  const source = data.default?.source;
+  return { items: data.items.map(({ id, name, route, reasoningModes, fast, pro, ultrafast }) =>
+    ({ id, name, paidBy: Object.hasOwn(PAID_BY, route) ? PAID_BY[route] : 'unknown', reasoningModes: reasoningModes.filter(mode => REASONING_MODES.includes(mode)), modes: { fast, pro, ultrafast } })),
+  default: typeof data.default?.modelId === 'string'
+    ? { modelId: data.default.modelId, source: DEFAULT_SOURCES.includes(source) ? source : null } : null };
+}
+// Set by the gateway on the run context once it has checked the requested model itself.
+export const MODEL_CHECKED = Symbol('model checked');
+// Checks a requested model against the catalog this key can run. Nothing is created when it cannot be confirmed.
+export async function checkModel(env, selection) {
+  if (!validModel(selection).valid) return failure('invalid_arguments', { reason: 'model_invalid' });
+  const answer = await send(env, 'GET', '/api/v1/models');
+  if (answer.failed || !Array.isArray(answer.data?.items) || !answer.data.items.every(isModel)) return failure('model_check_unavailable');
+  const model = answer.data.items.find(item => item.id === selection.modelId);
+  if (!model) return failure('invalid_arguments', { reason: 'model_not_available' });
+  if (selection.reasoningMode !== undefined && !model.reasoningModes.includes(selection.reasoningMode))
+    return failure('invalid_arguments', { reason: 'reasoning_mode_not_supported', supportedReasoningModes: model.reasoningModes.filter(mode => REASONING_MODES.includes(mode)) });
+  const unsupported = Object.entries(selection.modes ?? {}).filter(([flag, on]) => on && !model[flag]).map(([flag]) => flag);
+  if (unsupported.length) return failure('invalid_arguments', { reason: 'mode_not_supported', unsupportedModes: unsupported });
+  return null;
 }
 const isRun = (run, automationId) => typeof run?.id === 'string' && run.automationId === automationId && typeof run.status === 'string' && STATUS.test(run.status);
 const runSummary = ({ id, automationId, status, startedAt, completedAt, createdAt }) =>
@@ -141,7 +189,7 @@ const cancelReceipt = (data, { automationId, runId }) => isRun(data, automationI
 // Keep catalog order, narrower inputs and result filters here. Take only route metadata
 // and permissions from the contract so new upstream fields cannot broaden these tools.
 const CURRENT_OPERATIONS = [
-  { operation_id: 'models.list', description: 'List the IDs and names of models available to this Capy connection, and the ID of its default model',
+  { operation_id: 'models.list', description: 'List the models available to this Capy connection: ID, name, who pays (connected_subscription, member_key, organization_key or capy_credits; the connection’s own name is not shown), supported reasoning modes and fast, pro and ultrafast support, plus the default model and which default supplied it',
     parameters: [], selectResult: modelCatalog },
   { operation_id: 'reviews.pull', description: 'Read existing Capy review rounds and findings for a GitHub pull request, without starting a review',
     parameters: [
@@ -205,6 +253,8 @@ function inputSchema(op) {
   for (const key of GATED[op.operation_id] ?? []) delete properties[key];
   if (op.operation_id === 'threads.create') {
     properties.captainId = { ...ID_INPUT, description: 'Start a new crew thread under this Captain in projectId. It inherits the Captain’s visibility. To continue the Captain’s chat use capy_message_send with its ID as threadId.' };
+    properties.model = MODEL_INPUT;
+    properties.machineSize = { ...properties.machineSize, description: 'Optional cloud machine size for the new thread. Omit to use the project’s size.' };
   }
   if (op.operation_id === 'messages.send') {
     properties.delivery = { type: 'string', enum: DELIVERY, default: 'queue', description: 'queue waits until the current work finishes; steer lands at the agent\'s next step with nothing cancelled.' };
@@ -224,8 +274,10 @@ function configuredSchema(env, operation, schema) {
     return targets ? { ...schema, properties: { ...schema.properties, dock: DOCK_INPUT },
       anyOf: [...schema.anyOf, { required: ['dock'] }] } : schema;
   }
-  if (!targets && env.OWNERSHIP_ENABLED !== 'true') return schema;
+  const choice = threadChoiceEnabled(env);
+  if (!targets && env.OWNERSHIP_ENABLED !== 'true' && choice) return schema;
   const properties = { ...schema.properties };
+  if (!choice) { delete properties.model; delete properties.machineSize; }
   // Creation under an existing parent is outside the current ownership protocol.
   if (env.OWNERSHIP_ENABLED === 'true') delete properties.captainId;
   if (targets) return { ...schema, properties: { ...properties, dock: DOCK_INPUT, device: DEVICE_INPUT }, not: { required: ['dock', 'device'] } };
@@ -234,13 +286,14 @@ function configuredSchema(env, operation, schema) {
 
 export function configuredCapyTool(env, tool) {
   const operation = capyOperation(tool.name), inputSchema = configuredSchema(env, operation, tool.inputSchema);
-  if (inputSchema === tool.inputSchema) return tool;
-  const description = operation === 'automations.update' ? tool.description + ' You can also select a dock or pool for future runs.' : tool.description;
+  const choice = operation === 'threads.create' && threadChoiceEnabled(env);
+  if (inputSchema === tool.inputSchema && !choice) return tool;
+  const description = operation === 'automations.update' ? tool.description + ' You can also select a dock or pool for future runs.'
+    : choice ? tool.description.replace(/(\. )(Permission:)/, '.' + CHOICE_NOTE + ' $2') : tool.description;
   return { ...tool, inputSchema, description };
 }
 
-const result = data => ({ content: [{ type: 'text', text: JSON.stringify(data) }], ...(data && typeof data === 'object' && !Array.isArray(data) ? { structuredContent: data } : {}) });
-export const failure = (code, more = {}) => ({ ...result({ error: { code, ...more } }), isError: true });
+export { failure, toolResult };
 
 function labelled(text, name) {
   let rest = text;
@@ -303,7 +356,7 @@ function storage(target) {
 }
 
 // The checks here do not rely on the caller having validated the input against the tool's schema.
-async function call(env, op, schema, input) {
+async function call(env, op, schema, input, context) {
   if (!offered(env, op.name) || !projectOperationOffered(env, op.operation_id)) return failure('tool_not_enabled');
   if (!env.CAPY_API_KEY) return failure('bridge_has_no_capy_key');
   schema = configuredSchema(env, op.operation_id, schema);
@@ -312,6 +365,11 @@ async function call(env, op, schema, input) {
   if (op.operation_id === 'threads.create' && Object.hasOwn(input, 'captainId') && !isId(input.captainId)) return failure('invalid_arguments');
   if (Object.hasOwn(input, 'dock') && !isId(input.dock)) return failure('invalid_arguments');
   if (Object.hasOwn(input, 'device') && (Object.hasOwn(input, 'dock') || !validDevice(input.device).valid)) return failure('invalid_arguments');
+  if (op.operation_id === 'threads.create' && Object.hasOwn(input, 'machineSize') && !schema.properties.machineSize.enum.includes(input.machineSize)) return failure('invalid_arguments');
+  if (op.operation_id === 'threads.create' && Object.hasOwn(input, 'model') && context?.[MODEL_CHECKED] !== JSON.stringify(input.model)) {
+    const refused = await checkModel(env, input.model);
+    if (refused) return refused;
+  }
   const args = structuredClone(input), field = MESSAGE_FIELD[op.operation_id];
   if (field) {
     args[field] = labelled(args[field], env.BRIDGE_PROFILE_NAME || env.TARGET[0].toUpperCase() + env.TARGET.slice(1));
@@ -334,10 +392,11 @@ async function call(env, op, schema, input) {
   }
   const answer = await send(env, op.method, path + (query.size ? '?' + query : ''), op.body ? args : undefined);
   if (answer.failed) return answer.failed;
+  if (op.operation_id === 'messages.send') await recordBridgePost(env, input.threadId, answer.data?.id);
   if (op.operation_id === 'files.upload' && !(Array.isArray(answer.data?.targets) && answer.data.targets.every(storage))) return failure('unsafe_upload_target');
-  if (!op.selectResult) return result(answer.data);
+  if (!op.selectResult) return toolResult(answer.data);
   const selected = answer.data && typeof answer.data === 'object' && !Array.isArray(answer.data) ? op.selectResult(answer.data, input, env) : null;
-  return selected === null ? failure('unverifiable_answer', op.method === 'GET' ? {} : { writeMayHaveSucceeded: true }) : result(selected);
+  return selected === null ? failure('unverifiable_answer', op.method === 'GET' ? {} : { writeMayHaveSucceeded: true }) : toolResult(selected);
 }
 
 // Uploads one file whose content came in the tool call: asks Capy where it goes, puts the bytes there, and
@@ -361,7 +420,7 @@ async function upload(env, args) {
     await stored.body?.cancel();
   } catch { return failure('storage_upload_uncertain'); }
   if (!stored.ok) return failure('storage_upload_failed', { status: stored.status });
-  return result({ fileId: target.fileId, name: args.name, sizeBytes: bytes.length, uploaded: true });
+  return toolResult({ fileId: target.fileId, name: args.name, sizeBytes: bytes.length, uploaded: true });
 }
 
 const NOTES = {
@@ -382,7 +441,7 @@ export const capyTools = [...EXPOSED_OPERATIONS.map(op => [op, inputSchema(op)])
   inputSchema: schema,
   annotations: { readOnlyHint: op.category === 'read', destructiveHint: op.category !== 'read', openWorldHint: true,
     idempotentHint: op.method === 'GET' || ['threads.create', 'messages.send'].includes(op.operation_id) },
-  run: (env, args) => call(env, op, schema, args),
+  run: (env, args, grant, context) => call(env, op, schema, args, context),
 })), {
   name: 'capy_file_upload',
   description: 'Upload one file given as UTF-8 text or standard base64, at most ' + MAX_UPLOAD + ' bytes decoded. Answers with a fileId only after storage has accepted the bytes; pass it in files on a message, an issue or an issue comment. Never reads local paths or fetches URLs. Permission: write. No automatic retries.',

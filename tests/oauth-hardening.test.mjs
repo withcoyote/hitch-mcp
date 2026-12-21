@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { environment } from './d1.mjs';
 import { call, REDIRECT, registerClient, rpc, tokens } from './helpers.mjs';
 import { sha256hex } from '../src/crypto.mjs';
+import { MAX_CLIENTS } from '../src/oauth.mjs';
 
 const refresh = (env, clientId, value) => call(env, '/token', { method: 'POST',
   body: new URLSearchParams({ grant_type: 'refresh_token', client_id: clientId, refresh_token: value }) });
@@ -24,19 +25,19 @@ function requestFixture(env, id, clientId, { approved = 0, created = Date.now(),
     .run(id, 'pair-' + id, clientId, REDIRECT, 'a'.repeat(43), approved, created, expires);
 }
 
-test('concurrent public registrations never exceed the ten-client cap', async () => {
+test('concurrent public registrations never exceed the client cap', async () => {
   const env = environment();
-  const replies = await Promise.all(Array.from({ length: 30 }, () => registerClient(env)));
+  const replies = await Promise.all(Array.from({ length: MAX_CLIENTS + 20 }, () => registerClient(env)));
   assert.ok(replies.every(reply => reply.status === 201));
-  assert.equal(count(env, 'oauth_clients'), 10);
+  assert.equal(count(env, 'oauth_clients'), MAX_CLIENTS);
 });
 
 test('registration does not evict clients holding tokens or pending authorization requests', async () => {
   const env = environment(), now = Date.now();
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < MAX_CLIENTS; i++) {
     const id = 'held-' + i;
     clientFixture(env, id, 1);
-    if (i < 5) {
+    if (i < MAX_CLIENTS / 2) {
       env.DB.raw.prepare(`INSERT INTO oauth_tokens
         (hash,kind,client_id,grant_id,created_at,expires_at) VALUES (?, 'refresh', ?, ?, ?, ?)`)
         .run('hash-' + i, id, 'grant-' + i, now, now + 60_000);
@@ -50,13 +51,13 @@ test('registration does not evict clients holding tokens or pending authorizatio
   assert.deepEqual(env.DB.raw.prepare('SELECT * FROM oauth_clients ORDER BY id').all(), before);
 });
 
-test('registration recovers after ten approved connections expire without cron', async t => {
+test('registration recovers after a full cap of approved connections expires without cron', async t => {
   const env = environment();
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
-  for (let i = 0; i < 10; i++) await tokens(env);
+  for (let i = 0; i < MAX_CLIENTS; i++) await tokens(env);
   now += 31 * 24 * 60 * 60_000;
-  assert.equal(count(env, 'oauth_clients'), 10);
+  assert.equal(count(env, 'oauth_clients'), MAX_CLIENTS);
   assert.equal(env.DB.raw.prepare('SELECT count(*) n FROM oauth_tokens WHERE expires_at > ?').get(now).n, 0);
   assert.equal((await registerClient(env)).status, 201);
 });
@@ -64,7 +65,7 @@ test('registration recovers after ten approved connections expire without cron',
 test('concurrent registrations reclaim expired request and token slots but preserve live holders', async t => {
   const env = environment(), now = Date.now();
   t.mock.method(Date, 'now', () => now);
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < MAX_CLIENTS; i++) {
     const id = 'held-' + i, expires = i < 2 ? now : now + 60_000;
     clientFixture(env, id, now - 60_000);
     if (i % 2 === 0) requestFixture(env, 'request-' + i, id, { approved: 1, expires });
@@ -77,14 +78,14 @@ test('concurrent registrations reclaim expired request and token slots but prese
   }
   const replies = await Promise.all(Array.from({ length: 12 }, () => registerClient(env)));
   assert.deepEqual(replies.map(reply => reply.status), Array(12).fill(201));
-  assert.equal(count(env, 'oauth_clients'), 10);
+  assert.equal(count(env, 'oauth_clients'), MAX_CLIENTS);
   assert.deepEqual(env.DB.raw.prepare("SELECT id FROM oauth_clients WHERE id LIKE 'held-%' ORDER BY id").all().map(row => row.id),
-    Array.from({ length: 8 }, (_, i) => 'held-' + (i + 2)));
+    Array.from({ length: MAX_CLIENTS - 2 }, (_, i) => 'held-' + (i + 2)).sort());
 });
 
 test('registration eviction and admission roll back together if the insert fails', async () => {
   const env = environment(), now = Date.now();
-  for (let i = 0; i < 10; i++) clientFixture(env, 'unused-' + i, now - i);
+  for (let i = 0; i < MAX_CLIENTS; i++) clientFixture(env, 'unused-' + i, now - i);
   const before = env.DB.raw.prepare('SELECT * FROM oauth_clients ORDER BY id').all();
   env.DB.raw.exec("CREATE TRIGGER reject_new_client BEFORE INSERT ON oauth_clients BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END");
   assert.equal((await registerClient(env)).status, 503);
@@ -94,7 +95,7 @@ test('registration eviction and admission roll back together if the insert fails
 test('equal timestamps evict the first inserted unused client or unapproved request', async () => {
   const env = environment(), now = Date.now();
   clientFixture(env, 'z-first', now);
-  for (let i = 0; i < 9; i++) clientFixture(env, 'a-later-' + i, now);
+  for (let i = 0; i < MAX_CLIENTS - 1; i++) clientFixture(env, 'a-later-' + i, now);
   assert.equal((await registerClient(env)).status, 201);
   assert.equal(env.DB.raw.prepare('SELECT 1 FROM oauth_clients WHERE id = ?').get('z-first'), undefined);
 
@@ -276,4 +277,36 @@ test('a failed spent-marker write rolls back rotation and leaves the original cr
   assert.equal((await rpc(env, first.body.access_token, 'tools/list')).status, 200);
   env.DB.raw.exec('DROP TRIGGER reject_spent_marker');
   assert.equal((await refresh(env, first.clientId, first.body.refresh_token)).status, 200);
+});
+
+// Counts each D1 round trip and records every statement run outside a read: a batch is one round trip.
+function observe(env) {
+  const seen = { trips: 0, writes: [] }, prepare = env.DB.prepare, batch = env.DB.batch;
+  const wrap = (sql, statement) => ({ ...statement, bind: (...values) => wrap(sql, statement.bind(...values)),
+    first: () => { seen.trips++; return statement.first(); }, all: () => { seen.trips++; return statement.all(); },
+    run: () => { seen.trips++; seen.writes.push(sql); return statement.run(); } });
+  env.DB.prepare = sql => wrap(sql, prepare(sql));
+  env.DB.batch = statements => { seen.trips++; seen.writes.push('batch'); return batch(statements); };
+  return seen;
+}
+
+test('an unknown authorization code or refresh token writes nothing and mints no token', async t => {
+  const env = environment(), first = await tokens(env), seen = observe(env);
+  const random = t.mock.method(globalThis.crypto, 'getRandomValues');
+  const code = await call(env, '/token', { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', code: 'never-issued',
+    code_verifier: 'v'.repeat(50), client_id: first.clientId, redirect_uri: REDIRECT }) });
+  assert.deepEqual([code.status, await code.json()], [400, { error: 'invalid_grant' }]);
+  for (const [clientId, value] of [[first.clientId, 'A'.repeat(43)], ['client_unknown', first.body.refresh_token]]) {
+    const response = await refresh(env, clientId, value);
+    assert.deepEqual([response.status, await response.json()], [400, { error: 'invalid_grant' }]);
+  }
+  assert.deepEqual(seen.writes, []);
+  assert.equal(random.mock.callCount(), 0);
+  assert.equal((await refresh(env, first.clientId, first.body.refresh_token)).status, 200);
+});
+
+test('a refresh takes one read and one transaction', async () => {
+  const env = environment(), first = await tokens(env), seen = observe(env);
+  assert.equal((await refresh(env, first.clientId, first.body.refresh_token)).status, 200);
+  assert.deepEqual([seen.trips, seen.writes], [2, ['batch']]);
 });

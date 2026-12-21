@@ -22,6 +22,7 @@ import { ownershipTools } from './ownership.mjs';
 import { resolveWorkResource, restrictedIdentity } from './capy-access.mjs';
 import { workFeedbackTools } from './work-feedback.mjs';
 import { continuityTools, continuityInstructions } from './continuity.mjs';
+import { logEvent } from './gateway-log.mjs';
 import { connectionDelegationTools } from './crew-connection-delegation.mjs';
 
 const object = z.record(z.string(), z.unknown());
@@ -34,10 +35,15 @@ const LOCAL = { destructiveHint: false, openWorldHint: false };
 // saying why they could not.
 const bridgeTools = [
   { name: 'bridge_status', description: 'Report legacy Capy event health, optional crew diagnostics, and read-only connection-delegated queue readiness. Configuration and queue permission are separate from proof that a chat woke or completed work.',
-    inputSchema: input(), annotations: { readOnlyHint: true, ...LOCAL }, run: async (env, args, grant) => ({
-      ...await status(env, grant), health_scope: 'legacy_capy_events', crew: await crewStatus(env, grant),
-      readiness: await workerReadiness(env, grant),
-    }) },
+    inputSchema: input(), annotations: { readOnlyHint: true, ...LOCAL }, run: async (env, args, grant) => {
+      // Three independent reads run together. A failure is reported in the same order as when they ran one after
+      // another, so the event status refusal still comes first.
+      const settled = await Promise.allSettled([status(env, grant), crewStatus(env, grant), workerReadiness(env, grant)]);
+      const failed = settled.find(result => result.status === 'rejected');
+      if (failed) throw failed.reason;
+      const [events, crew, readiness] = settled.map(result => result.value);
+      return { ...events, health_scope: 'legacy_capy_events', crew, readiness };
+    } },
   { name: 'bridge_thread_watch_list', description: 'List the Capy threads this bridge watches for tags of the agent.',
     inputSchema: input(), annotations: { readOnlyHint: true, ...LOCAL }, run: env => watches(env) },
   { name: 'bridge_thread_watch_add', description: 'Start watching a Capy thread the agent can read. A later tag of the agent in it wakes the subscribed task; what the thread already holds does not.',
@@ -59,6 +65,8 @@ const REASONS = new Set(['unknown_event', 'invalid_subscription_arguments', 'uns
   'challenge_failed', 'admission_cap_reached', 'invalid_unsubscribe_arguments', 'unknown_target', 'unsupported_scope', 'unknown_tool', 'unclassified',
   'worker_unavailable', 'worker_already_subscribed', 'subscription_conflict']);
 
+// Tool failures that are Capy's answer (or no answer), which the owner's log records. Other failures are the caller's.
+const CAPY_FAILURES = new Set(['upstream_http_error', 'transport_error', 'response_unreadable', 'response_too_large']);
 function server(env, grant, client, ctx, diagnostic) {
   // JSON-RPC refusals can have HTTP status 200. Record only fixed labels at their source.
   const refused = (code, message, reason) => {
@@ -89,15 +97,21 @@ function server(env, grant, client, ctx, diagnostic) {
     // Keep it out of tool arguments, logs, ordinary Capy requests, and returned credentials.
     const context = { client, metadata: request.params?._meta };
     // A failure nobody planned for is answered in fixed words, never the error's own, and is not tried again.
-    let result;
+    let result, thrown = null;
     try { result = validator.getValidator(tool.inputSchema)(args).valid ? await tool.run(env, args, grant, context) : failure('invalid_arguments'); }
-    catch { result = failure('tool_failed', !tool.annotations.readOnlyHint ? { writeMayHaveSucceeded: true } : {}); }
+    catch (e) {
+      // Only the error's class name is kept for the log line below, and only when it is a plain identifier.
+      thrown = typeof e?.name === 'string' && /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(e.name) ? e.name : 'Error';
+      result = failure('tool_failed', !tool.annotations.readOnlyHint ? { writeMayHaveSucceeded: true } : {});
+    }
     if (!result.isError && tool.name === 'bridge_worker_register') {
       result = await annotateCrewRegistration(env, grant, context, result);
     }
     // Which tool, and a fixed label for how it went. Never the arguments or the result.
     const failed = result.isError ? { code: result.structuredContent?.error.code ?? result.content[0].text, status: result.structuredContent?.error.status } : {};
-    console.log(JSON.stringify({ event: 'tool', tool: tool.name, ok: !result.isError, ...failed }));
+    console.log(JSON.stringify({ event: 'tool', tool: tool.name, ok: !result.isError, ...failed, ...(thrown ? { error: thrown } : {}) }));
+    if (result.isError && (CAPY_FAILURES.has(failed.code) || String(failed.code).startsWith('capy_'))) await logEvent(env, { kind: 'capy', status: 'error',
+      reason: failed.code, detail: tool.name + (Number.isInteger(failed.status) ? ' · HTTP ' + failed.status : '') });
     if (!result.isError && !tool.annotations.readOnlyHint && /^bridge_(worker|task)_/.test(tool.name) && ctx?.waitUntil) {
       ctx.waitUntil(tickCrew(env).catch(() => console.error(JSON.stringify({ event: 'crew_tick_failed' }))));
     }
@@ -122,14 +136,16 @@ function server(env, grant, client, ctx, diagnostic) {
 const MAX_BODY = 1_500_000;
 const METHODS = new Set(['server/discover', 'tools/list', 'tools/call', 'events/list', 'events/subscribe', 'events/unsubscribe', 'ping']);
 
+const refused = (body, status) => Response.json(body, { status, headers: { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } });
+
 export async function handleMcp(request, { identity: env, grant, client, recheck }, ctx) {
   // Server-to-server MCP normally has no Origin. If a browser supplies it, validate it exactly.
   const origin = request.headers.get('Origin');
   const allowedOrigins = [new URL(request.url).origin, ...(client === 'claude' ? ['https://claude.ai'] : client === 'chatgpt' ? ['https://chatgpt.com'] : [])];
-  if (origin !== null && !allowedOrigins.includes(origin)) return Response.json({ error: 'origin_not_allowed' }, { status: 403 });
+  if (origin !== null && !allowedOrigins.includes(origin)) return refused({ error: 'origin_not_allowed' }, 403);
   // Supplying parsedBody bypasses the SDK reader, so enforce the raw limit first.
   const text = await boundedText(request, MAX_BODY);
-  if (text === null) return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Request too large' } }, { status: 413 });
+  if (text === null) return refused({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Request too large' } }, 413);
   if (!await recheck()) return unauthorized(request);
   // Decoding malformed UTF-8 can expand a body when re-encoded. Leave that exceptional
   // oversize case and malformed or empty JSON to the SDK for its protocol-specific errors.
@@ -145,6 +161,7 @@ export async function handleMcp(request, { identity: env, grant, client, recheck
     responseMode: 'auto', maxRequestBodySize: MAX_BODY, maxSubscriptions: 0, keepAliveMs: 0 });
   const response = await handler.fetch(request, { parsedBody });
   response.headers.set('Cache-Control', 'private, no-store');
+  response.headers.set('X-Content-Type-Options', 'nosniff');
   // The dispatcher logs tool outcomes. Other requests include transport metadata.
   // Never clone the response or log caller-supplied IDs, names or error text.
   // A legacy batch can include refusals alongside dispatched tools. No individual

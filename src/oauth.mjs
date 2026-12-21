@@ -2,13 +2,22 @@
 // A sign-in is approved by pairing code, either on the owner's page behind Cloudflare Access (approve.mjs)
 // or by a row update that only someone with access to the Cloudflare account can make.
 import { b64url, boundedText, randomToken, sha256, sha256hex } from './crypto.mjs';
-import { environmentForGrantIdentity, identityEnabled, resolveProfile } from './identities.mjs';
+import { allIdentityEnvironments, environmentForGrantIdentity, identityEnabled, identityId, resolveProfile } from './identities.mjs';
+import { escapeHtml } from './html.mjs';
+import { ICONS, layout } from './layout.mjs';
 
-const MAX_CLIENTS = 10, MAX_PENDING = 5, UNUSED_CLIENT_MS = 10 * 60_000, MAX_BODY = 16384;
+// Registration is open to anyone, so the client cap is spam protection, not a limit on real connections. A client
+// holding an unexpired token is never evicted and a refresh token lasts thirty days, so the cap must leave room for
+// every connector set up within that time; ten made /register refuse after about ten setups in a month.
+export const MAX_CLIENTS = 50;
+const MAX_PENDING = 5, UNUSED_CLIENT_MS = 10 * 60_000, MAX_BODY = 16384;
 const UNUSED = 'id NOT IN (SELECT client_id FROM oauth_tokens) AND id NOT IN (SELECT client_id FROM oauth_requests)';
 const REQUEST_MS = 10 * 60_000, CODE_MS = 60_000, ACCESS_MS = 60 * 60_000, REFRESH_MS = 30 * 24 * 60 * 60_000;
 const PAIRING = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const json = (body, status = 200, headers = {}) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store', ...headers } });
+const json = (body, status = 200, headers = {}) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers } });
+// An authorization redirect carries a code or the request's state in its address: never stored, never passed on as a referrer.
+const redirectTo = url => new Response(null, { status: 302, headers: { Location: url, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff' } });
 const oauthError = (error, status = 400) => json({ error }, status);
 
 export const issuer = request => new URL(request.url).origin;
@@ -55,7 +64,7 @@ const loopback = url => url.protocol === 'http:' && LOOPBACK.has(url.hostname);
 const HOSTNAME = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const hosted = url => url.protocol === 'https:' && HOSTNAME.test(url.hostname);
 const builtIn = url => ['chatgpt.com', 'claude.ai'].some(host => url.hostname === host || url.hostname.endsWith('.' + host));
-const plain = (url, value) => url.href === value && !url.search && !url.hash && !url.username && !url.password;
+const plain = (url, value) => url.href === value && !/[?#]/.test(value) && !url.username && !url.password;
 function extraRedirects(env) {
   const listed = String(env?.OAUTH_REDIRECT_URIS ?? '').split(',').map(part => part.trim()).filter(Boolean);
   if (!listed.length) return [];
@@ -83,14 +92,20 @@ function redirectProfile(value, env) {
   return clients.find(name => CLIENT_REDIRECTS[name](url)) ?? (matchesExtra(url, extra) ? 'other' : null);
 }
 
-export const allowedRedirect = (value, env) => redirectProfile(value, env) !== null;
-
 // The client app is derived from registered redirect addresses, never MCP clientInfo or a tool argument.
 // A registration cannot mix apps: otherwise a Claude sign-in could acquire ChatGPT event capabilities.
 export function clientProfile(uris, env) {
   if (!Array.isArray(uris) || !uris.length) return null;
   const profiles = new Set(uris.map(uri => redirectProfile(uri, env)));
   return profiles.size === 1 ? [...profiles][0] : null;
+}
+
+// The one rule every step that starts a sign-in, approves it or issues a code or token applies: the client's whole
+// registration (stored JSON) is still admitted as one app, and the request's address is one of its registered addresses.
+export function signInAdmitted(registered, redirect, env) {
+  let uris;
+  try { uris = JSON.parse(registered); } catch { return false; }
+  return clientProfile(uris, env) !== null && uris.includes(redirect);
 }
 
 export async function clientProfileOfGrant(env, grant, now) {
@@ -124,18 +139,27 @@ export async function register(request, env, now = Date.now()) {
     grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] }, 201);
 }
 
-export const page = (title, lines, refresh, status = 200) => new Response(
-  '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-  (refresh ? '<meta http-equiv="refresh" content="4;url=' + refresh + '">' : '') + '<title>' + title + '</title></head><body><h1>' + title + '</h1>' +
-  lines.map(line => '<p>' + line + '</p>').join('') + '</body></html>',
-  { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; form-action 'self'",
-    'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' } });
+// A page of plain lines under one heading, in the shared layout. Each line is escaped HTML; a line that is itself a
+// form, list or block goes in as it is, the first text line reads as the page's lead. options: layout's state, owner and so on.
+export const page = (title, lines, refresh, status = 200, options = {}) => {
+  let lead = true;
+  const body = '<h1>' + html(title) + '</h1>' + lines.map(line => {
+    if (/^<(form|div|ul|dl|details|h2)\b/.test(line)) return line;
+    const paragraph = '<p' + (lead ? ' class="lede"' : '') + '>' + line + '</p>';
+    lead = false;
+    return paragraph;
+  }).join('');
+  return layout({ title, body, refresh, status, state: status >= 400 ? 'flat' : 'quiet', ...options });
+};
 
 // Shown on the sign-in page and on the owner's approval form, before anything is approved. PRIVACY_NOTICE_URL is
 // the operator's own notice: an https address with no login in it. OPERATOR_CONTACT is how to reach the operator.
 // A value that does not fit is treated as absent, and the page says no notice was published rather than hide it.
-const html = value => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
-export function privacyNotice(env) {
+const html = escapeHtml;
+// With a chosen or sole configured profile the notice states that profile's reach (asked: the sign-in's own request,
+// which the owner may still change). With several profiles and none chosen yet it says the owner chooses the connection;
+// a legacy install, with no profiles configured, speaks of the key itself.
+export function privacyNotice(env, profile = null, asked = false) {
   let link = null;
   const address = env?.PRIVACY_NOTICE_URL, contact = env?.OPERATOR_CONTACT;
   if (typeof address === 'string' && address.length <= 500 && !/[\s\u0000-\u001f\u007f]/.test(address)) {
@@ -144,16 +168,50 @@ export function privacyNotice(env) {
   const named = typeof contact === 'string' && contact.length > 0 && contact.length <= 200 && !/[\u0000-\u001f\u007f]/.test(contact) ? contact.trim() : '';
   return 'Before you approve: this connector is run by its operator' + (named ? ' (' + html(named) + ')' : '') + ', not by Capy or by the app you are connecting. ' +
     'Starting this sign-in has already stored a pending request here (a pairing code and the app\'s sign-in details). It expires after ten minutes and is deleted at a later clean-up. ' +
-    'Approving lets that app read and change Capy data with the operator\'s Capy API key, in every project that key can reach. ' +
+    (profile ? (asked ? 'Approving the connection you asked for' : 'Approving') + ' lets that app read and change Capy data as <strong>' + html(profile.name) + '</strong>, in ' + reachOf(profile.projectIds) + '. '
+      : env && choices(env).length > 1 ? 'Approving lets that app read and change Capy data as the connection the owner chooses, in the projects that connection can reach. '
+      : 'Approving lets that app read and change Capy data with the operator\'s Capy API key, in every project that key can reach. ') +
     (link ? '<a href="' + html(link) + '" rel="noopener noreferrer">Read the operator\'s privacy notice</a> first.'
       : 'The operator has not published a privacy notice for this connector.');
 }
 
-const waiting = (request, env, id, code) => page('Waiting for the bridge owner',
-  [privacyNotice(env), 'Pairing code: <strong>' + code.slice(0, 4) + '-' + code.slice(4) + '</strong>',
-   (env.ACCESS_AUD ? 'The owner of this bridge approves this code at ' + issuer(request) + '/approve. ' : 'Give this code to the owner of this bridge. ') +
-     'This page continues by itself once the owner approves it, and stops working after ten minutes.'],
-  '/authorize/continue?request=' + id);
+// A connection profile as the owner's page shows it: its name and how far it reaches. Both take the profile as
+// resolveProfile returns it.
+const reachOf = projects => projects === '*' ? 'all projects available to this account' : projects.length + ' approved projects';
+export const profileReach = profile => reachOf(profile.projectIds);
+export const resolvedProfileLabel = profile => html(profile.name) + ' — ' + profileReach(profile);
+
+// The sign-in asks which connection is wanted only where the operator configured several enabled profiles.
+// A legacy or single-profile install shows no choice and stores none, exactly as before.
+const choices = env => env.BRIDGE_IDENTITIES_JSON === undefined ? [] : allIdentityEnvironments(env);
+// The one enabled configured profile every sign-in gets, so a notice can state its real reach; null otherwise.
+export const soleProfile = env => { const profiles = choices(env); return profiles.length === 1 ? resolveProfile(env, identityId(profiles[0])) : null; };
+
+// The privacy notice as a block of its own, its opening words set apart. The wording is privacyNotice's.
+export const noticeBlock = text => '<div class="notice"><p>' + text.replace(/^Before you approve:/, '<strong>Before you approve:</strong>') + '</p></div>';
+const APP_NAMES = { chatgpt: 'ChatGPT', claude: 'Claude' };
+
+// The page the person connecting waits on. It reloads itself every four seconds and carries on once the owner
+// approves. Where the owner's page exists, a button takes the owner there with the code; only the browser that
+// started this sign-in is shown its review straight away (approve.mjs), so the link is no shortcut for anyone else.
+function waiting(request, env, id, code, requested, redirect) {
+  const app = APP_NAMES[clientProfile([redirect], env)] ?? 'An app';
+  const body = '<h1>Waiting for the bridge owner</h1><p class="lede"><strong>' + app + '</strong> is asking to connect to Capy through this bridge' +
+    (requested ? '. You asked to connect as <strong>' + html(requested.name) + '</strong>. The owner of this bridge sees this choice and decides which connection this sign-in gets.'
+      : '. The owner of this bridge has to approve it first.') + '</p>' +
+    noticeBlock(privacyNotice(env, requested ?? soleProfile(env), Boolean(requested))) +
+    '<div class="codebox"><span class="label">Pairing code</span><span class="code">' + code.slice(0, 4) + '<i>-</i>' + code.slice(4) + '</span>' +
+    '<span class="status"><span class="dot"></span>Listening for approval. This page continues by itself.</span></div>' +
+    (env.ACCESS_AUD ? '<div class="actions"><a class="btn" href="/approve?code=' + code + '">I’m the owner, review and approve' + ICONS.arrow + '</a></div>' +
+      '<p class="hint">To approve from another device, the owner opens ' + html(issuer(request)) + '/approve there and enters this code. ' +
+      'The code stops working after ten minutes.</p>'
+      : '<p class="hint">Give this code to the owner of this bridge. It stops working after ten minutes.</p>');
+  return layout({ title: 'Waiting for the bridge owner', body, state: 'live', refresh: '/authorize/continue?request=' + id, host: new URL(request.url).host });
+}
+
+const SIGN_IN_COOKIE = /(?:^|;\s*)__Host-bridge_signin=([A-Za-z0-9_-]{20,100})/;
+// The hash of the sign-in cookie this request carries, as stored with the sign-in it started.
+export const signInBrowserHash = request => sha256hex(SIGN_IN_COOKIE.exec(request.headers.get('Cookie') ?? '')?.[1] ?? '');
 
 export async function authorize(request, env, now = Date.now()) {
   const q = new URL(request.url).searchParams;
@@ -161,12 +219,21 @@ export async function authorize(request, env, now = Date.now()) {
   const redirect = q.get('redirect_uri') ?? '';
   // A request with an unknown client or redirect address is never redirected anywhere. The address is checked
   // against the setting again, so a client registered before its app was switched off cannot start a sign-in.
-  if (!client || !JSON.parse(client.redirect_uris).includes(redirect) || !allowedRedirect(redirect, env)) return page('Sign-in request not recognised', ['This sign-in request did not come from a registered app.']);
-  const fail = error => Response.redirect(redirect + '?' + new URLSearchParams({ error, iss: issuer(request), ...(q.get('state') ? { state: q.get('state') } : {}) }), 302);
+  if (!client || !signInAdmitted(client.redirect_uris, redirect, env)) return page('Sign-in request not recognised', ['This sign-in request did not come from a registered app.'], null, 200, { state: 'flat' });
+  const fail = error => redirectTo(redirect + '?' + new URLSearchParams({ error, iss: issuer(request), ...(q.get('state') ? { state: q.get('state') } : {}) }));
   if (q.get('response_type') !== 'code') return fail('unsupported_response_type');
   if (q.get('code_challenge_method') !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(q.get('code_challenge') ?? '')) return fail('invalid_request');
   if (q.get('resource') && ![resource(request), issuer(request), issuer(request) + '/'].includes(q.get('resource'))) return fail('invalid_target');
   if ((q.get('state') ?? '').length > 2048) return fail('invalid_request');
+  const profiles = choices(env);
+  let requested = null;
+  // With several profiles a client may name the one it wants. That is only a request, stored with the sign-in and
+  // preselected for the owner, who chooses the connection; a name that fits no enabled profile is not stored.
+  if (profiles.length > 1) {
+    const asked = q.getAll('profile');
+    const chosen = asked.length === 1 && profiles.find(profile => identityId(profile) === asked[0]);
+    requested = (chosen && resolveProfile(env, asked[0])) || null;
+  }
   const id = randomToken(18), browser = randomToken(32);
   const code = [...crypto.getRandomValues(new Uint8Array(8))].map(b => PAIRING[b % 32]).join('');
   const browserHash = await sha256hex(browser);
@@ -176,40 +243,41 @@ export async function authorize(request, env, now = Date.now()) {
     env.DB.prepare('DELETE FROM oauth_requests WHERE expires_at <= ?').bind(now),
     env.DB.prepare('DELETE FROM oauth_requests WHERE id = (SELECT id FROM oauth_requests WHERE approved = 0 ORDER BY created_at, rowid LIMIT 1) ' +
       'AND (SELECT count(*) FROM oauth_requests) >= ? AND EXISTS (SELECT 1 FROM oauth_clients WHERE id = ?)').bind(MAX_PENDING, q.get('client_id')),
-    env.DB.prepare('INSERT INTO oauth_requests (id, browser_hash, pairing_code, client_id, redirect_uri, state, code_challenge, created_at, expires_at) ' +
-      'SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM oauth_requests) < ? AND EXISTS (SELECT 1 FROM oauth_clients WHERE id = ?)')
-      .bind(id, browserHash, code, q.get('client_id'), redirect, q.get('state'), q.get('code_challenge'), now, now + REQUEST_MS, MAX_PENDING, q.get('client_id')),
+    env.DB.prepare('INSERT INTO oauth_requests (id, browser_hash, pairing_code, client_id, redirect_uri, state, code_challenge, created_at, expires_at, requested_identity_id) ' +
+      'SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM oauth_requests) < ? AND EXISTS (SELECT 1 FROM oauth_clients WHERE id = ?)')
+      .bind(id, browserHash, code, q.get('client_id'), redirect, q.get('state'), q.get('code_challenge'), now, now + REQUEST_MS, requested?.id ?? null,
+        MAX_PENDING, q.get('client_id')),
   ]);
   if (!admitted.meta.changes) return fail('temporarily_unavailable');
-  const response = waiting(request, env, id, code);
-  // The cookie ties the approval to the browser that started it; the pairing code alone redeems nothing.
-  response.headers.append('Set-Cookie', 'bridge_signin=' + browser + '; Path=/authorize; Max-Age=600; HttpOnly; Secure; SameSite=Lax');
+  const response = waiting(request, env, id, code, requested, redirect);
+  // The cookie ties the approval to the browser that started it; the pairing code alone redeems nothing. The __Host-
+  // prefix keeps it to this exact host, so a sibling subdomain cannot set or shadow it.
+  response.headers.append('Set-Cookie', '__Host-bridge_signin=' + browser + '; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax');
   return response;
 }
 
 export async function continueAuthorization(request, env, now) {
   const clock = () => now ?? Date.now();
   const id = new URL(request.url).searchParams.get('request') ?? '';
-  const browser = /(?:^|;\s*)bridge_signin=([A-Za-z0-9_-]{20,100})/.exec(request.headers.get('Cookie') ?? '')?.[1] ?? '';
-  const browserHash = await sha256hex(browser);
-  const row = await env.DB.prepare('SELECT r.*, gi.identity_id FROM oauth_requests r LEFT JOIN oauth_grant_identities gi ON gi.grant_id = r.id ' +
-    'WHERE r.id = ? AND r.browser_hash = ? AND r.expires_at > ?').bind(id, browserHash, clock()).first();
-  if (!row || row.expires_at <= clock()) return page('Sign-in expired', ['Start the connection again from ChatGPT.']);
+  const browserHash = await signInBrowserHash(request);
+  const row = await env.DB.prepare('SELECT r.*, gi.identity_id, c.redirect_uris FROM oauth_requests r LEFT JOIN oauth_grant_identities gi ON gi.grant_id = r.id ' +
+    'LEFT JOIN oauth_clients c ON c.id = r.client_id WHERE r.id = ? AND r.browser_hash = ? AND r.expires_at > ?').bind(id, browserHash, clock()).first();
+  if (!row || row.expires_at <= clock()) return page('Sign-in expired', ['Start the connection again from the app you were connecting.'], null, 200, { state: 'flat' });
   // The setting is checked again here and at the token endpoint: a client app or address removed after a
   // sign-in started gets no code and no token, whatever was approved in the meantime.
-  if (!allowedRedirect(row.redirect_uri, env)) return page('Sign-in request not recognised', ['This sign-in request did not come from a registered app.']);
-  if (row.code_hash) return page('Sign-in already completed', ['You can close this page.']);
-  if (!row.approved) return waiting(request, env, id, row.pairing_code);
+  if (!signInAdmitted(row.redirect_uris, row.redirect_uri, env)) return page('Sign-in request not recognised', ['This sign-in request did not come from a registered app.'], null, 200, { state: 'flat' });
+  if (row.code_hash) return page('Sign-in already completed', ['You can close this page.'], null, 200, { state: 'steady' });
+  if (!row.approved) return waiting(request, env, id, row.pairing_code, row.requested_identity_id ? resolveProfile(env, row.requested_identity_id) : null, row.redirect_uri);
   const code = randomToken(32);
   const codeHash = await sha256hex(code);
-  if (!resolveProfile(env, row.identity_id)) return page('Connection profile unavailable', ['The bridge owner must enable this approved connection profile before sign-in can continue.']);
+  if (!resolveProfile(env, row.identity_id)) return page('Connection profile unavailable', ['The bridge owner must enable this approved connection profile before sign-in can continue.'], null, 200, { state: 'flat' });
   const at = clock();
   // Only one caller can turn an approval into a code.
   const claimed = await env.DB.prepare('UPDATE oauth_requests SET code_hash = ?, expires_at = ? WHERE id = ? AND approved = 1 AND code_hash IS NULL AND expires_at > ? ' +
     'AND EXISTS (SELECT 1 FROM oauth_grant_identities gi WHERE gi.grant_id = oauth_requests.id AND gi.identity_id = ?)')
     .bind(codeHash, at + CODE_MS, id, at, row.identity_id).run();
-  if (!claimed.meta.changes) return page('Sign-in already completed', ['You can close this page.']);
-  return Response.redirect(row.redirect_uri + '?' + new URLSearchParams({ code, iss: issuer(request), ...(row.state ? { state: row.state } : {}) }), 302);
+  if (!claimed.meta.changes) return page('Sign-in already completed', ['You can close this page.'], null, 200, { state: 'steady' });
+  return redirectTo(row.redirect_uri + '?' + new URLSearchParams({ code, iss: issuer(request), ...(row.state ? { state: row.state } : {}) }));
 }
 
 const TOKEN_COLUMNS = 'INSERT INTO oauth_tokens (hash, kind, client_id, grant_id, created_at, expires_at) ';
@@ -223,19 +291,27 @@ export async function token(request, env, now) {
   const text = await boundedText(request, MAX_BODY);
   if (text === null) return oauthError('invalid_request', 413);
   const form = new URLSearchParams(text), clientId = form.get('client_id') ?? '';
-  const access = randomToken(32), refresh = randomToken(32), accessHash = await sha256hex(access), refreshHash = await sha256hex(refresh);
-  const tokens = json({ access_token: access, token_type: 'Bearer', expires_in: ACCESS_MS / 1000, refresh_token: refresh, scope: 'wake' }, 200, { Pragma: 'no-cache' });
-  await env.DB.prepare('DELETE FROM oauth_tokens WHERE expires_at <= ?').bind(clock()).run();
+  // Tokens are minted only for a request that names a live credential.
+  const mint = async () => {
+    const access = randomToken(32), refresh = randomToken(32);
+    return { accessHash: await sha256hex(access), refreshHash: await sha256hex(refresh),
+      tokens: json({ access_token: access, token_type: 'Bearer', expires_in: ACCESS_MS / 1000, refresh_token: refresh, scope: 'wake' }, 200, { Pragma: 'no-cache' }) };
+  };
+  // No sweep here: this endpoint is public, so a write on every call would let anyone add database load. Every token
+  // query checks expires_at against the current time, so an expired row is never honoured, and the scheduled run
+  // (tick with expireOAuth) and /register delete expired rows.
 
   if (form.get('grant_type') === 'authorization_code') {
-    const codeHash = await sha256hex(form.get('code') ?? '');
-    const row = await env.DB.prepare('SELECT r.*, gi.identity_id FROM oauth_requests r LEFT JOIN oauth_grant_identities gi ON gi.grant_id = r.id WHERE r.code_hash = ?').bind(codeHash).first();
+    const codeHash = await sha256hex(form.get('code') ?? ''), verifier = form.get('code_verifier') ?? '';
+    const row = await env.DB.prepare('SELECT r.*, gi.identity_id, c.redirect_uris FROM oauth_requests r LEFT JOIN oauth_grant_identities gi ON gi.grant_id = r.id ' +
+      'LEFT JOIN oauth_clients c ON c.id = r.client_id WHERE r.code_hash = ?').bind(codeHash).first();
     const valid = row && row.approved === 1 && row.expires_at > clock() && row.client_id === clientId && row.redirect_uri === form.get('redirect_uri') &&
-      b64url(await sha256(form.get('code_verifier') ?? '')) === row.code_challenge && resolveProfile(env, row.identity_id) &&
-      allowedRedirect(row.redirect_uri, env);
+      /^[A-Za-z0-9._~-]{43,128}$/.test(verifier) && b64url(await sha256(verifier)) === row.code_challenge && resolveProfile(env, row.identity_id) &&
+      signInAdmitted(row.redirect_uris, row.redirect_uri, env);
     const spend = env.DB.prepare('DELETE FROM oauth_requests WHERE code_hash = ?').bind(codeHash);
-    // A code presented with the wrong details is spent as well, so it cannot be tried again.
-    if (!valid) { await spend.run(); return oauthError('invalid_grant'); }
+    // A code presented with the wrong details is spent as well, so it cannot be tried again. An unknown code has nothing to spend.
+    if (!valid) { if (row) await spend.run(); return oauthError('invalid_grant'); }
+    const { accessHash, refreshHash, tokens } = await mint();
     const fromCode = TOKEN_COLUMNS + 'SELECT ?, ?, client_id, id, ?, ? FROM oauth_requests WHERE code_hash = ? AND approved = 1 AND expires_at > ? ' +
       'AND EXISTS (SELECT 1 FROM oauth_grant_identities gi WHERE gi.grant_id = oauth_requests.id AND gi.identity_id = ?)';
     const at = clock();
@@ -251,18 +327,22 @@ export async function token(request, env, now) {
     const oldHash = await sha256hex(form.get('refresh_token') ?? '');
     // A client whose app or address is not admitted right now gets no new tokens. Its refresh token is left
     // as it is, neither spent nor revoked: switching a client off is a pause, and revoking a grant is separate.
-    const registered = await env.DB.prepare('SELECT redirect_uris FROM oauth_clients WHERE id = ?').bind(clientId).first();
+    // One read finds the client, the live refresh token and any spent marker. A token is spent and marked in one
+    // transaction, so a credential that is in neither place was never issued to this client and needs no write batch.
+    const at = clock();
+    const registered = await env.DB.prepare("SELECT c.redirect_uris, t.hash AS live, gi.identity_id, " +
+      'EXISTS (SELECT 1 FROM oauth_spent_refresh s WHERE s.hash = ? AND s.client_id = c.id) AS spent FROM oauth_clients c ' +
+      "LEFT JOIN oauth_tokens t ON t.hash = ? AND t.kind = 'refresh' AND t.client_id = c.id AND t.expires_at > ? " +
+      'LEFT JOIN oauth_grant_identities gi ON gi.grant_id = t.grant_id WHERE c.id = ?').bind(oldHash, oldHash, at, clientId).first();
     let admitted = null;
     try { admitted = registered && clientProfile(JSON.parse(registered.redirect_uris), env); } catch { admitted = null; }
-    if (!admitted) return oauthError('invalid_grant');
-    const approved = await env.DB.prepare("SELECT gi.identity_id FROM oauth_tokens t JOIN oauth_grant_identities gi ON gi.grant_id = t.grant_id " +
-      "WHERE t.hash = ? AND t.kind = 'refresh' AND t.client_id = ? AND t.expires_at > ?").bind(oldHash, clientId, clock()).first();
-    const identity = approved && resolveProfile(env, approved.identity_id) ? approved.identity_id : '';
+    if (!admitted || (!registered.live && !registered.spent)) return oauthError('invalid_grant');
+    const identity = registered.identity_id && resolveProfile(env, registered.identity_id) ? registered.identity_id : '';
+    const { accessHash, refreshHash, tokens } = await mint();
     const liveRefresh = "hash = ? AND kind = 'refresh' AND client_id = ? AND expires_at > ? " +
       'AND EXISTS (SELECT 1 FROM oauth_grant_identities gi WHERE gi.grant_id = oauth_tokens.grant_id AND gi.identity_id = ?)';
     const fromRefresh = TOKEN_COLUMNS + 'SELECT ?, ?, client_id, grant_id, ?, ? FROM oauth_tokens WHERE ' + liveRefresh;
     const won = 'EXISTS (SELECT 1 FROM oauth_tokens WHERE hash = ?)';
-    const at = clock();
     const [, , written] = await env.DB.batch([
       env.DB.prepare('DELETE FROM oauth_spent_refresh WHERE expires_at <= ?').bind(at),
       // This check belongs inside the transaction: a separate preflight misses a replay that lost a race.
@@ -288,7 +368,7 @@ export async function token(request, env, now) {
 // arrives. A live refresh token alone cannot authorize a tool call.
 export async function grantOf(request, env, now) {
   const clock = () => now ?? Date.now();
-  const bearer = /^Bearer ([A-Za-z0-9_-]{20,200})$/.exec(request.headers.get('Authorization') ?? '')?.[1];
+  const bearer = /^Bearer ([A-Za-z0-9_-]{20,200})$/i.exec(request.headers.get('Authorization') ?? '')?.[1];
   if (!bearer) return null;
   const hash = await sha256hex(bearer);
   const lookup = () => env.DB.prepare(`SELECT t.grant_id, t.client_id, gi.identity_id, t.expires_at, c.redirect_uris

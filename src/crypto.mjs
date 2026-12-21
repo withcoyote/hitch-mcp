@@ -1,6 +1,6 @@
 const text = new TextEncoder();
 
-export const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
 export const unb64 = value => Uint8Array.from(atob(value), c => c.charCodeAt(0));
 export const b64url = bytes => b64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 export const randomToken = (bytes = 32) => b64url(crypto.getRandomValues(new Uint8Array(bytes)));
@@ -13,10 +13,20 @@ export function canonical(value) {
   return JSON.stringify(value);
 }
 
-async function sealingKey(encoded) {
+// Importing the key is the same work for every seal and open, so the imported, non-extractable key is kept per
+// encoded value. A rotated setting is a new entry; the map is small and bounded. A key that fails the length check
+// or the import is not kept, so every use is refused the same way.
+const SEALING_KEYS = new Map(), MAX_SEALING_KEYS = 4;
+function sealingKey(encoded) {
+  const kept = SEALING_KEYS.get(encoded);
+  if (kept) return kept;
   const bytes = unb64(encoded);
   if (bytes.length !== 32) throw new Error('invalid_encryption_key');
-  return crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
+  const key = crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
+  if (SEALING_KEYS.size >= MAX_SEALING_KEYS) SEALING_KEYS.delete(SEALING_KEYS.keys().next().value);
+  SEALING_KEYS.set(encoded, key);
+  key.catch(() => { if (SEALING_KEYS.get(encoded) === key) SEALING_KEYS.delete(encoded); });
+  return key;
 }
 
 // The row id is bound in as associated data, so a sealed value cannot be moved to another row.

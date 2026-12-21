@@ -5,13 +5,16 @@
     "migrations/0002-legacy-identities.sql",
     "ownership-schema.sql",
     "owned-creation-schema.sql",
-    "work-feedback-schema.sql"
+    "work-feedback-schema.sql",
+    "migrations/0004-requested-identity.sql",
+    "migrations/0005-indexes.sql",
+    "migrations/0006-bridge-posts.sql",
+    "migrations/0007-gateway-log.sql"
   ],
   "paths_relative_to": ".",
   "requires": [
     "Inspect the actual schema and capture a recovery bookmark first.",
     "Use the matching identity-aware runtime for the schema cutover.",
-    "Do not also apply the ownership or creation fragment copies from migrations/.",
     "Do not reapply 0001-dot2.sql or rerun the legacy grant backfill after multiple profiles are in use.",
     "The old runtime is incompatible with the new composite keys. After enrollment, preserve ownership enforcement even when suspending writes."
   ]

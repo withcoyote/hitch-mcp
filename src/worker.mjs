@@ -6,21 +6,43 @@ import { tickCrew } from './crew-events.mjs';
 import { allIdentityEnvironments, identityConfigurationProblems } from './identities.mjs';
 import { tickWorkFeedback } from './work-feedback.mjs';
 import { ownerRecovery } from './ownership-recovery.mjs';
+import { ownerLogs } from './owner-logs.mjs';
+import { FONTS } from './fonts.mjs';
 
 // Answers that are not a handler's own say so with no-store, like the handlers' answers do.
-const plain = (body, status) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
+const plain = (body, status) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+
+// /health is public, so anyone may call it as often as they like. Its answer is kept for thirty seconds and each
+// profile's database checks run at most once in that time. The answer holds fixed labels only; every caller still
+// gets a fresh no-store Response. Kept per environment object, so a different configuration never sees another's.
+const HEALTH_MS = 30_000;
+const healthAnswers = new WeakMap();
+async function checkHealth(env) {
+  const identities = allIdentityEnvironments(env);
+  if (!identities.length) return { body: { service: 'capy-wake-bridge', status: 'error', problems: ['no_enabled_identity'] }, status: 503 };
+  const checked = await Promise.allSettled(identities.map(identity => health(identity)));
+  const problems = [...new Set([...identityConfigurationProblems(env), ...checked.flatMap(result =>
+    result.status === 'fulfilled' ? result.value.problems : ['identity_health_unavailable'])])];
+  const state = { status: problems.length ? 'degraded' : 'ok', problems };
+  return { body: { service: 'capy-wake-bridge', ...state }, status: state.status === 'ok' ? 200 : 503 };
+}
 
 const routes = {
   // 200 while the bridge is doing its job and 503 with the reasons while it is not, so one outside check sees both
   // a bridge that has stopped answering and one that answers but is not working.
   'GET /health': async (request, env) => {
-    const identities = allIdentityEnvironments(env);
-    if (!identities.length) return plain({ service: 'capy-wake-bridge', status: 'error', problems: ['no_enabled_identity'] }, 503);
-    const checked = await Promise.allSettled(identities.map(identity => health(identity)));
-    const problems = [...new Set([...identityConfigurationProblems(env), ...checked.flatMap(result =>
-      result.status === 'fulfilled' ? result.value.problems : ['identity_health_unavailable'])])];
-    const state = { status: problems.length ? 'degraded' : 'ok', problems };
-    return plain({ service: 'capy-wake-bridge', ...state }, state.status === 'ok' ? 200 : 503);
+    const at = Date.now(), kept = healthAnswers.get(env);
+    // A clock that went backwards counts as expired rather than extending the answer's life.
+    if (kept && !kept.pending && at >= kept.at && at - kept.at < HEALTH_MS) return plain(kept.body, kept.status);
+    // Requests that arrive while a check runs share it rather than each running every profile's checks.
+    if (kept?.pending) { const answer = await kept.pending; return plain(answer.body, answer.status); }
+    const pending = checkHealth(env);
+    healthAnswers.set(env, { at, pending });
+    try {
+      const answer = await pending;
+      healthAnswers.set(env, { at: Date.now(), body: answer.body, status: answer.status });
+      return plain(answer.body, answer.status);
+    } catch (error) { healthAnswers.delete(env); throw error; }
   },
   'GET /.well-known/oauth-protected-resource': metadata,
   'GET /.well-known/oauth-protected-resource/mcp': metadata,
@@ -32,7 +54,14 @@ const routes = {
   'POST /approve': approve,
   'GET /owner-recovery': ownerRecovery,
   'POST /owner-recovery': ownerRecovery,
+  'GET /owner/logs': ownerLogs,
   'POST /token': token,
+  // The pages' fonts. Each name carries its content's hash, so a browser may keep it for a year.
+  ...Object.fromEntries(Object.entries(FONTS).map(([name, data]) => {
+    const bytes = Uint8Array.from(atob(data), character => character.charCodeAt(0));
+    return ['GET /assets/fonts/' + name, () => new Response(bytes, { headers: { 'Content-Type': 'font/woff2',
+      'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin' } })];
+  })),
   'POST /mcp': async (request, env, ctx) => {
     const connection = await grantOf(request, env);
     return connection ? handleMcp(request, connection, ctx) : unauthorized(request);
@@ -46,7 +75,11 @@ export default {
     // Only MCP consumes the platform execution context. OAuth/approval handlers use their
     // optional third argument as a test clock; forwarding ctx there breaks real D1 bindings.
     try { return await (path === '/mcp' ? route(request, env, ctx) : route(request, env)); }
-    catch { console.error(JSON.stringify({ event: 'request_failed', path })); return plain({ error: 'service_unavailable' }, 503); }
+    catch (e) {
+      // The error's class name only, and only when it is a plain identifier; never its message or stack.
+      console.error(JSON.stringify({ event: 'request_failed', path, error: typeof e?.name === 'string' && /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(e.name) ? e.name : 'Error' }));
+      return plain({ error: 'service_unavailable' }, 503);
+    }
   },
   async scheduled(controller, env, ctx) {
     // Share only the database-wide maintenance promises for this run. Each profile

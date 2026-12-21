@@ -1,29 +1,57 @@
 // Hash the working bytes of tracked sources only. Local settings and build inputs stay private.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { CONTRACT_SHA256, DESCRIPTION_SHA256 } from './contract/generate.mjs';
 
-const name = 'MANIFEST.sha256';
+const name = 'MANIFEST.sha256', GENERATED = 'contracts/contract.json';
+const PRIVATE = 'Untrack the API description, generated contract or build output before continuing: ';
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+
+// An API description or generated contract is refused by its content too, whatever the file is called.
+function privateContent(bytes) {
+  if ([DESCRIPTION_SHA256, CONTRACT_SHA256].includes(sha256(bytes))) return true;
+  const text = bytes.toString('utf8');
+  if (/^['"]?(?:openapi|swagger)['"]?\s*:\s*['"]?\d/m.test(text)) return true;
+  if (!/^\s*\{/.test(text)) return false;
+  let value;
+  try { value = JSON.parse(text); } catch { return false; }
+  return Object.hasOwn(value, 'openapi') || Object.hasOwn(value, 'swagger') || Object.hasOwn(value, 'paths')
+    || (Object.hasOwn(value, 'operations') && Object.hasOwn(value, 'schemas'));
+}
 
 export function trackedSources() {
   const paths = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean);
   if (!paths.includes(name)) throw Error('Run from the repository root with a tracked manifest.');
   for (const path of paths) {
     if (/[\r\n\\]/.test(path) || !lstatSync(path).isFile()) throw Error('Unsupported file in source tree');
-    if (/openapi|(^|\/)dist\/|(^|\/)contracts\/contract\.json(?:\.|$)|\.map$/i.test(path)) {
-      throw Error('Untrack the API description, generated contract or build output before continuing.');
+    if (/openapi|(^|\/)dist\/|(^|\/)contracts\/contract\.json(?:\.|$)|\.map$/i.test(path) || privateContent(readFileSync(path))) {
+      throw Error(PRIVATE + path);
     }
   }
   return paths.filter(path => path !== name).sort();
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Every file the Worker build reads, other than packages and the pinned generated contract, must be tracked.
+export async function untrackedBuildInputs(tracked) {
+  const { build } = await import('esbuild');
+  const generated = { name: 'generated-contract', setup(b) {
+    b.onResolve({ filter: /(^|\/)contracts\/contract\.json$/ }, args => ({ path: args.path, external: true }));
+  } };
+  const { metafile } = await build({ entryPoints: ['src/worker.mjs'], bundle: true, write: false, metafile: true, format: 'esm',
+    platform: 'browser', conditions: ['workerd', 'worker', 'browser'], logLevel: 'silent', plugins: [generated] });
+  const known = new Set(tracked);
+  return Object.keys(metafile.inputs).filter(path => !path.startsWith('node_modules/') && path !== GENERATED && !known.has(path)).sort();
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const paths = trackedSources();
-  const manifest = paths.map(path => {
-    const digest = createHash('sha256').update(readFileSync(path)).digest('hex');
-    return digest + '  ' + path + '\n';
-  }).join('');
+  if (paths.includes('build.mjs')) {
+    const untracked = await untrackedBuildInputs(paths);
+    if (untracked.length) throw Error('The build reads untracked files. Stage or remove them and run npm run manifest: ' + untracked.join(', '));
+  }
+  const manifest = paths.map(path => sha256(readFileSync(path)) + '  ' + path + '\n').join('');
   if (process.argv[2] === '--write') writeFileSync(name, manifest);
   else if (readFileSync(name, 'utf8') !== manifest) {
     throw Error('Source file list or contents changed. Review the diff, stage new files and run npm run manifest.');

@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS oauth_spent_refresh (
 );
 CREATE INDEX IF NOT EXISTS oauth_spent_refresh_expiry ON oauth_spent_refresh(expires_at);
 
--- Dot 2 conversation correlation: chat-routing-schema.sql
+-- Dot 2 conversation correlation
 -- Optional correlation only. Raw OpenAI session, subject, and organization values are not stored.
 -- A worker stays authorized by its OAuth grant and capability, not by this route association.
 CREATE TABLE IF NOT EXISTS crew_chat_routes (

@@ -5,6 +5,9 @@ import { deliver, HELD, post, projectScope } from './deliveries.mjs';
 import { definition as issueActivity, ISSUE_EVENT, ISSUE_SCOPE, scanIssues } from './issues.mjs';
 import { definition as threadMention, scanThreads, THREAD_EVENT, THREAD_SCOPE } from './threads.mjs';
 import { identityEnabled, identityId } from './identities.mjs';
+import { permittedCallback } from './callbacks.mjs';
+import { pruneBridgePosts } from './bridge-posts.mjs';
+import { logEvent, pruneLog } from './gateway-log.mjs';
 
 const LIFETIME_MS = 60 * 60_000, RETAIN_MS = 7 * 24 * 60 * 60_000, LEASE_MS = 3 * 60_000, SCAN_MS = 40_000, SUBSCRIPTIONS = 4;
 const MAX_CHALLENGE_BYTES = 4096;
@@ -23,13 +26,9 @@ export class Refused extends Error {
 export const definitions = () => [issueActivity, threadMention];
 
 function callbackUrl(value, env) {
-  let url;
-  try { url = new URL(value); } catch { throw new Refused('callback_destination_blocked', -32015); }
-  const hosts = (env.CALLBACK_HOSTS ?? '').split(',').map(v => v.trim()).filter(Boolean);
-  if (typeof value !== 'string' || value.length > 2048 || url.protocol !== 'https:' || url.username || url.password || url.hash || url.port || !hosts.includes(url.hostname)) {
-    throw new Refused('callback_destination_blocked', -32015);
-  }
-  return url.href;
+  const href = permittedCallback(value, env, { exact: false });
+  if (!href) throw new Refused('callback_destination_blocked', -32015);
+  return href;
 }
 
 // The authenticated, owner-approved identity selects this agent. Event arguments cannot switch it.
@@ -106,6 +105,8 @@ export async function subscribe(env, grant, params, now = Date.now()) {
   const args = subscriptionArguments(params, env), delivery = params.delivery;
   if (delivery?.mode !== 'webhook') throw new Refused('unsupported_delivery');
   try { signingKey(delivery.secret); } catch { throw new Refused('invalid_signing_secret'); }
+  // As for crew subscriptions: no lifetime, or a whole number of milliseconds of at least a second, capped at an hour.
+  if (params.ttlMs != null && (!Number.isInteger(params.ttlMs) || params.ttlMs < 1000)) throw new Refused('invalid_subscription_arguments');
   const url = callbackUrl(delivery.url, env);
   if (!(await env.DB.prepare('SELECT ' + GRANT + ' AS live').bind(grant, identity, now).first())?.live) throw new Refused('unknown_target');
   // Inspect an owned pre-upgrade row before ordinary expiry cleanup can remove it. The final
@@ -119,10 +120,11 @@ export async function subscribe(env, grant, params, now = Date.now()) {
   if (!(await env.DB.prepare('SELECT ' + count + ' AND ' + AVAILABLE_SUB + ') < ? AS room')
     .bind(identity, id, check, check, SUBSCRIPTIONS).first()).room) throw new Refused('admission_cap_reached', -32015);
   await verify(url, delivery.secret, id, now);
-  const expires = now + Math.min(typeof params.ttlMs === 'number' && params.ttlMs > 0 ? params.ttlMs : LIFETIME_MS, LIFETIME_MS);
   // The cap is checked again inside the write, so requests racing each other cannot exceed it.
   const encrypted = await seal(delivery.secret, env.SUBSCRIPTION_ENCRYPTION_KEY, id);
   const remembered = await rememberSubscriptions(env, identity), at = Math.max(now, Date.now());
+  // The lifetime runs from the write, so a short one cannot run out while the callback is verified.
+  const expires = at + Math.min(params.ttlMs ?? LIFETIME_MS, LIFETIME_MS);
   if (!identityEnabled(env)) throw new Refused('unknown_target');
   // An expired legacy row can disappear during verification and another same-grant request
   // can then choose the new scoped ID. Only one ID may own this logical subscription. Check
@@ -166,12 +168,13 @@ export async function unsubscribe(env, grant, params) {
     const args = subscriptionArguments(params, env);
     ids = [await subscriptionId(url, params.name, args, identity, grant), await legacySubscriptionId(url, params.name, args, identity)];
   }
-  // Cancel while the owned subscription row still supplies authority. An absent row is not
-  // permission to cancel orphaned receipts belonging to somebody else's expired connection.
+  // Cancel while the owned subscription row, or this grant's own renewal record for it, still supplies
+  // authority. Neither is permission to cancel orphaned receipts of somebody else's expired connection.
   const now = Date.now();
   await env.DB.batch([...await rememberSubscriptions(env, identity), ...ids.flatMap(id => [
-    env.DB.prepare("UPDATE deliveries SET state = 'cancelled', updated_at = ? WHERE sub = ? AND identity_id = ? AND state IN ('pending','sending') AND EXISTS (SELECT 1 FROM subscriptions WHERE id = ? AND grant_id = ? AND identity_id = ? AND " + GRANT + ')')
-      .bind(now, id, identity, id, grant, identity, grant, identity, now),
+    env.DB.prepare("UPDATE deliveries SET state = 'cancelled', updated_at = ? WHERE sub = ? AND identity_id = ? AND state IN ('pending','sending') AND " + GRANT +
+      ' AND (EXISTS (SELECT 1 FROM subscriptions WHERE id = ? AND grant_id = ? AND identity_id = ?) OR EXISTS (SELECT 1 FROM state WHERE identity_id = ? AND key = ?))')
+      .bind(now, id, identity, grant, identity, now, id, grant, identity, identity, expectedKey(grant, id)),
     env.DB.prepare('DELETE FROM subscriptions WHERE id = ? AND grant_id = ? AND identity_id = ? AND ' + GRANT)
       .bind(id, grant, identity, grant, identity, now),
     env.DB.prepare('DELETE FROM state WHERE identity_id = ? AND key = ? AND ' + GRANT)
@@ -300,12 +303,18 @@ async function scan(env, now) {
     // Back off when Capy says to, and when the key is refused, rather than asking again every minute.
     if (e.status === 429) pause = now + Math.min(Math.max((e.retryAfter ?? 0) * 1000, MINUTE), 15 * MINUTE);
     if (e.status === 401 || e.status === 403) pause = now + 10 * MINUTE;
+    await logEvent(env, { kind: 'capy', status: pause ? 'paused' : 'error', reason: e.reason, at: now,
+      detail: 'event scan' + (e.status ? ' · HTTP ' + e.status : '') + (pause ? ' · paused until ' + new Date(pause).toISOString().slice(11, 16) + ' UTC' : '') });
   } finally {
     const record = (key, value) => env.DB.prepare('INSERT INTO state (identity_id, key, value) SELECT ?, ?, ? WHERE ' + HELD + ' ON CONFLICT(identity_id, key) DO UPDATE SET value = excluded.value').bind(identity, key, String(value), lease, identity);
     await env.DB.batch([record('last_scan', JSON.stringify(outcome)), record('capy_pause_until', pause), ...(outcome.result === 'ok' ? [record('last_ok_scan', now)] : []),
       env.DB.prepare("UPDATE state SET value = '0' WHERE identity_id = ? AND key = 'scan_lease' AND value = ?").bind(identity, lease)]);
   }
   console.log(JSON.stringify({ event: 'scan', identity, ...outcome }));
+  // A clean scan that found nothing is the usual minute, so the owner's log keeps scans that woke something or went wrong.
+  if (outcome.result !== 'ok' || outcome.woke) await logEvent(env, { kind: 'scan', at: now,
+    status: outcome.result === 'ok' ? 'ok' : outcome.result === 'scan_incomplete' ? 'incomplete' : 'failed',
+    reason: outcome.result, detail: outcome.checked + ' checked · ' + outcome.woke + ' woke' });
 }
 
 // One scheduled run: clear what has expired, look for news, send what is due.
@@ -324,7 +333,11 @@ export async function tick(env, now = Date.now(), { expireOAuth = true } = {}) {
     ] : []),
     env.DB.prepare("DELETE FROM deliveries WHERE identity_id = ? AND state NOT IN ('pending', 'sending') AND updated_at <= ?").bind(identity, now - RETAIN_MS),
   ]);
-  try { await scan(env, now); } catch { console.error(JSON.stringify({ event: 'scan_failed' })); }
+  if (expireOAuth) { await pruneBridgePosts(env, now); await pruneLog(env, now); }
+  try { await scan(env, now); } catch {
+    console.error(JSON.stringify({ event: 'scan_failed' }));
+    await logEvent(env, { kind: 'scan', status: 'failed', reason: 'scan_failed', detail: 'stopped by an unexpected error', at: now });
+  }
   const due = await deliver(env, clock);
   await env.DB.prepare("INSERT INTO state (identity_id, key, value) VALUES (?, 'last_tick', ?) ON CONFLICT(identity_id, key) DO UPDATE SET value = excluded.value").bind(identity, new Date(now).toISOString()).run();
   console.log(JSON.stringify({ event: 'tick', identity, due }));
@@ -333,4 +346,5 @@ export async function tick(env, now = Date.now(), { expireOAuth = true } = {}) {
   if (is === was) return;
   await env.DB.prepare("INSERT INTO state (identity_id, key, value) VALUES (?, 'health', ?) ON CONFLICT(identity_id, key) DO UPDATE SET value = excluded.value").bind(identity, is).run();
   console.log(JSON.stringify({ event: is ? 'degraded' : 'recovered', identity, problems }));
+  await logEvent(env, { kind: 'health', status: is ? 'degraded' : 'recovered', reason: problems[0] ?? null, detail: problems.length > 1 ? problems.join(', ') : null, at: now });
 }

@@ -11,6 +11,9 @@ import { OPTIONAL_WRITES } from '../src/capytools.mjs';
 const PLAIN_SHAPE = '2acad947b834b3184ee59aebd701a1630cf47cc10979b3425457f8572a7d2a71';
 const WRITER_SHAPE = '6dfed481156154ba5f0fffca28e3bfcc90ec9419177394a8e49d8e1ebf13d0b7';
 const ALL_SHAPE = '1bc22bdedb91d5ef7e3899ff281406a6d9348081680a5ca915d1bcf7d4290d26';
+// The same three with CAPY_THREAD_CHOICE_ENABLED: capy_thread_create also has model and machineSize.
+const CHOICE_SHAPES = ['ae1e98b2c2bbe4d5335006e3dd20a3ea8c46cf5c9cd63386352b781c876cfe40',
+  '4b4ab16f566035d8e9e45928a6b7990a1ecb3989a938185f030a1fe4ee21a463', '071cf6334b1d14f077cd0c3b9b5520230a5bf4f6263deaf7bf26f59fbe07c245'];
 const sha = value => createHash('sha256').update(value).digest('hex');
 async function connected(t, settings = {}) {
   const env = { ...environment(), ...settings }, access = (await tokens(env)).body.access_token, { capy } = fakeCapy(t), sent = [];
@@ -32,6 +35,13 @@ test('the tools, their fields and their required fields are exactly the reviewed
   // Pinned from the reviewed catalogue. A new field on any existing tool, a field that stops being required, or a
   // tool that appears or disappears changes these, and has to be reviewed before the pin moves.
   assert.deepEqual([shape(plain), shape(writer), shape(all)], [PLAIN_SHAPE, WRITER_SHAPE, ALL_SHAPE]);
+});
+
+test('only the operator setting adds the model and machine-size choice, and it adds nothing else', async t => {
+  const writes = { CAPY_OPTIONAL_WRITES: OPTIONAL_WRITES.join(','), CAPY_THREAD_CHOICE_ENABLED: 'true' };
+  const plain = await (await connected(t, { CAPY_THREAD_CHOICE_ENABLED: 'true' })).tools(), writer = await (await connected(t, writes)).tools();
+  const all = await (await connected(t, { ...writes, CAPY_EXECUTION_TARGETS_ENABLED: 'true' })).tools();
+  assert.deepEqual([shape(plain), shape(writer), shape(all)], CHOICE_SHAPES);
 });
 
 test('project scope is this project\'s own rule: threads cannot be listed or created without a project', async t => {

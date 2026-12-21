@@ -29,7 +29,8 @@ async function bridge(t, respond) {
     wait: minutes => { now += minutes * MINUTE; },
     run: async (minutes = 1) => { for (let n = 0; n < minutes; n++) { now += MINUTE; await tick(env, now); } },
     subscribe: (name = ISSUES, ttlMs, url = CALLBACK) => rpc(env, w.access, 'events/subscribe', { name, ttlMs, arguments: { target: 'kiwi', scope: [SCOPE[name]] }, delivery: { mode: 'webhook', url, secret: SECRET } }),
-    health: async () => { const response = await call(env, '/health'), body = await response.json(); return [response.status, body.status, body.problems]; },
+    // A copy of the environment per read, so the Worker's thirty-second /health answer for an earlier state never answers it.
+    health: async () => { const response = await call({ ...env }, '/health'), body = await response.json(); return [response.status, body.status, body.problems]; },
     signals: () => lines.filter(l => ['degraded', 'recovered'].includes(l.event)).map(l => [l.event, ...l.problems]),
     tool: async (name, args = {}) => (await rpc(env, w.access, 'tools/call', { name, arguments: args })).body.result.structuredContent,
     // Queues an event as a scan holding the lease would.

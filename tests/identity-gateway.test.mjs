@@ -263,3 +263,46 @@ test('Kiwi cannot point an issue at a Home thread or attach a file it cannot sco
   assert.equal(writes(), 1);
   assert.deepEqual(f.calls.find(c => c.method === 'POST').body.assignees, [{ kind: 'thread', id: 'thread_harbor' }]);
 });
+
+test('a restricted profile cannot read or change an automation in another project', async t => {
+  const env = { ...identityEnvironment(false), CAPY_OPTIONAL_WRITES: 'capy_automation_update,capy_automation_run_cancel' };
+  const f = fakeIdentityCapy(t), kiwi = await connection(env, 'kiwi_crew');
+  const home = { id: 'automation_home', projectId: HOME, name: 'Private home automation', description: 'private', enabled: true, deleted: false };
+  const harbor = { id: 'automation_harbor', projectId: HARBOR, name: 'Harbor automation', description: null, enabled: true, deleted: false };
+  f.intercept(call => {
+    const match = /^\/api\/v1\/automations\/([^/]+)(.*)$/.exec(call.path);
+    if (!match) return null;
+    const row = match[1] === home.id ? home : match[1] === harbor.id ? harbor : null;
+    if (!row) return Response.json({}, { status: 404 });
+    const rest = match[2];
+    if (call.method === 'GET' && rest === '') return Response.json(row);
+    if (call.method === 'GET' && rest === '/runs') return Response.json({ items: [] });
+    if (call.method === 'PATCH' && rest === '') return Response.json({ ...row, ...call.body });
+    if (call.method === 'POST' && /^\/runs\/[^/]+\/cancel$/.test(rest)) {
+      return Response.json({ id: 'run_1', automationId: row.id, status: 'cancelled', startedAt: null, completedAt: null, createdAt: null });
+    }
+    return null;
+  });
+  for (const [name, args] of [
+    ['capy_automation_get', { automationId: home.id }],
+    ['capy_automation_runs_list', { automationId: home.id }],
+    ['capy_automation_update', { automationId: home.id, name: 'Renamed' }],
+    ['capy_automation_run_cancel', { automationId: home.id, runId: 'run_1' }],
+  ]) {
+    const before = f.calls.length;
+    const reply = await kiwi.tool(name, args);
+    assert.deepEqual(reply.structuredContent?.error, { code: 'project_not_permitted' }, name);
+    assert.equal(JSON.stringify(reply).includes('Private home automation'), false, name);
+    assert.deepEqual(f.calls.slice(before).map(c => [c.method, c.path]), [['GET', '/api/v1/automations/' + home.id]], name + ' stops at the project-identifying automation read');
+  }
+  const read = await kiwi.tool('capy_automation_get', { automationId: harbor.id });
+  assert.deepEqual(read.structuredContent, harbor);
+  assert.equal(read.isError, undefined);
+  assert.deepEqual((await kiwi.tool('capy_automation_runs_list', { automationId: harbor.id })).structuredContent, { items: [] });
+  const updated = await kiwi.tool('capy_automation_update', { automationId: harbor.id, name: 'Renamed' });
+  assert.deepEqual(updated.structuredContent, { ...harbor, name: 'Renamed' });
+  const cancelled = await kiwi.tool('capy_automation_run_cancel', { automationId: harbor.id, runId: 'run_1' });
+  assert.equal(cancelled.structuredContent.status, 'cancelled');
+  assert.equal(cancelled.structuredContent.automationId, harbor.id);
+});
+

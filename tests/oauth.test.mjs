@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { environment } from './d1.mjs';
-import { approve, approvedCode, call, ORIGIN, REDIRECT, registerClient, rpc, signIn, tokens } from './helpers.mjs';
+import { approve, approvedCode, call, ORIGIN, REDIRECT, registerClient, rpc, rpcRequest, signIn, tokens } from './helpers.mjs';
+import { MAX_CLIENTS } from '../src/oauth.mjs';
 
 test('publishes the discovery documents ChatGPT reads', async () => {
   const env = environment();
@@ -25,9 +26,9 @@ test('registers only clients that redirect to ChatGPT', async () => {
 test('unused clients make room for new ones; clients in use are kept', async () => {
   const env = environment();
   const first = (await (await registerClient(env)).json()).client_id;
-  for (let i = 0; i < 12; i++) assert.equal((await registerClient(env)).status, 201);
+  for (let i = 0; i < MAX_CLIENTS + 2; i++) assert.equal((await registerClient(env)).status, 201);
   const ids = env.DB.raw.prepare('SELECT id FROM oauth_clients').all().map(r => r.id);
-  assert.equal(ids.length, 10);
+  assert.equal(ids.length, MAX_CLIENTS);
   assert.equal(ids.includes(first), false, 'the oldest unused client was dropped');
   await env.DB.prepare('UPDATE oauth_clients SET created_at = 1').run();
   await registerClient(env);
@@ -36,7 +37,7 @@ test('unused clients make room for new ones; clients in use are kept', async () 
 
 test('refuses registration only when every client slot is in use', async () => {
   const env = environment();
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < MAX_CLIENTS; i++) {
     const id = (await (await registerClient(env)).json()).client_id;
     await env.DB.prepare("INSERT INTO oauth_tokens (hash, kind, client_id, grant_id, created_at, expires_at) VALUES (?, 'refresh', ?, 'g', 1, ?)").bind('h' + i, id, Date.now() + 60_000).run();
     await env.DB.prepare("INSERT OR IGNORE INTO oauth_grant_identities (grant_id,identity_id,approved_at) VALUES ('g','legacy',1)").run();
@@ -73,11 +74,22 @@ test('an approval cannot be collected from another browser, or twice', async () 
   const env = environment();
   const s = await signIn(env);
   await approve(env, s.pairing);
-  const stranger = await call(env, '/authorize/continue?request=' + s.request, { headers: { Cookie: 'bridge_signin=' + 'x'.repeat(43) } });
+  const stranger = await call(env, '/authorize/continue?request=' + s.request, { headers: { Cookie: '__Host-bridge_signin=' + 'x'.repeat(43) } });
   assert.equal(stranger.status, 200);
   assert.equal((await call(env, '/authorize/continue?request=' + s.request)).status, 200);
   assert.equal((await call(env, '/authorize/continue?request=' + s.request, { headers: { Cookie: s.cookie } })).status, 302);
   assert.equal((await call(env, '/authorize/continue?request=' + s.request, { headers: { Cookie: s.cookie } })).status, 200);
+});
+
+test('the sign-in cookie is a host-only __Host- cookie, and only that name continues a sign-in', async () => {
+  const env = environment(), s = await signIn(env);
+  const attributes = s.headers.get('Set-Cookie').split(/;\s*/);
+  assert.match(attributes[0], /^__Host-bridge_signin=[A-Za-z0-9_-]{43}$/);
+  assert.deepEqual(attributes.slice(1).filter(part => /^(Path|Domain|Secure)\b/i.test(part)), ['Path=/', 'Secure']);
+  await approve(env, s.pairing);
+  const subdomain = 'bridge_signin=' + s.cookie.split('=')[1];
+  assert.equal((await call(env, '/authorize/continue?request=' + s.request, { headers: { Cookie: subdomain } })).status, 200);
+  assert.equal((await call(env, '/authorize/continue?request=' + s.request, { headers: { Cookie: s.cookie } })).status, 302);
 });
 
 test('a sign-in request expires after ten minutes', async () => {
@@ -117,6 +129,36 @@ test('exchanges the code once, with the right verifier only', async () => {
   const code = new URL((await call(env, '/authorize/continue?request=' + s.request, { headers: { Cookie: s.cookie } })).headers.get('Location')).searchParams.get('code');
   const wrong = await call(env, '/token', { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: 'z'.repeat(50), client_id: s.clientId, redirect_uri: REDIRECT }) });
   assert.equal((await wrong.json()).error, 'invalid_grant');
+});
+
+test('a redirect address with an empty query or fragment is not registered', async () => {
+  for (const suffix of ['?', '#']) {
+    assert.equal((await registerClient(environment(), REDIRECT + suffix)).status, 400, suffix);
+    const listed = { ...environment(), OAUTH_REDIRECT_URIS: 'https://client.example/cb' + suffix };
+    assert.equal((await registerClient(listed, 'https://client.example/cb')).status, 400, 'listed ' + suffix);
+  }
+});
+
+test('a PKCE verifier outside RFC 7636 redeems nothing, even when it matches the challenge', async () => {
+  const env = environment();
+  for (const verifier of ['', 'v'.repeat(42), 'v'.repeat(129), 'v'.repeat(49) + '+']) {
+    const s = await signIn(env, verifier);
+    await approve(env, s.pairing);
+    const code = new URL((await call(env, '/authorize/continue?request=' + s.request, { headers: { Cookie: s.cookie } })).headers.get('Location')).searchParams.get('code');
+    const response = await call(env, '/token', { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', code,
+      code_verifier: verifier, client_id: s.clientId, redirect_uri: REDIRECT }) });
+    assert.deepEqual([response.status, (await response.json()).error], [400, 'invalid_grant'], JSON.stringify(verifier));
+  }
+  assert.ok((await tokens(env, 'v'.repeat(43))).body.access_token);
+});
+
+test('the bearer scheme is matched without regard to case', async () => {
+  const env = environment(), { body } = await tokens(env);
+  for (const scheme of ['bearer', 'BEARER']) {
+    const init = rpcRequest(body.access_token, 'tools/list');
+    const response = await call(env, '/mcp', { ...init, headers: { ...init.headers, Authorization: scheme + ' ' + body.access_token } });
+    assert.equal(response.status, 200, scheme);
+  }
 });
 
 test('the MCP endpoint refuses callers without a live token and tells them where to sign in', async () => {
@@ -242,4 +284,108 @@ test('refuses oversized bodies before parsing them', async () => {
   assert.equal((await call(env, '/token', { method: 'POST', body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: big }) })).status, 413);
   const mcp = await call(env, '/mcp', { method: 'POST', headers: { Authorization: 'Bearer ' + body.access_token, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: { pad: 'x'.repeat(1_600_000) } }) });
   assert.equal(mcp.status, 413);
+});
+
+// One Worker for two agents: a sign-in may name the connection it wants; the owner chooses it when approving.
+const twoAgents = () => {
+  const env = { ...environment(), JUNO_CAPY_KEY: 'capy_test_juno', WILLOW_CAPY_KEY: 'capy_test_willow' };
+  env.BRIDGE_IDENTITIES_JSON = JSON.stringify({
+    juno: { name: 'Juno', credential_binding: 'JUNO_CAPY_KEY', actor_id: 'user_juno', target: 'juno', project_ids: '*', enabled: true },
+    willow: { name: 'Willow <agent>', nickname: 'Wil', credential_binding: 'WILLOW_CAPY_KEY', actor_id: 'user_willow', target: 'willow',
+      project_ids: ['project_01EXAMPLE00000000000000001'], enabled: true },
+  });
+  return env;
+};
+const signInQuery = async (env, extra = {}) => {
+  const clientId = (await (await registerClient(env)).json()).client_id;
+  return new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, state: 'st-1',
+    code_challenge: 'c'.repeat(43), code_challenge_method: 'S256', resource: ORIGIN + '/mcp', ...extra });
+};
+const pendingRows = env => env.DB.raw.prepare('SELECT requested_identity_id FROM oauth_requests').all().map(row => row.requested_identity_id);
+
+test('with several enabled profiles the sign-in page shows its pairing code at once and offers the requester no choice', async () => {
+  const env = twoAgents(), query = await signInQuery(env);
+  const shown = await call(env, '/authorize?' + query);
+  assert.equal(shown.status, 200);
+  assert.ok(shown.headers.get('Set-Cookie'));
+  assert.equal(shown.headers.get('Cache-Control'), 'no-store');
+  assert.match(shown.headers.get('Content-Security-Policy'), /default-src 'none'/);
+  const html = await shown.text();
+  assert.match(html, /<h1>Waiting for the bridge owner<\/h1>/);
+  assert.match(html, /<span class="code">[A-Z2-9]{4}<i>-<\/i>[A-Z2-9]{4}<\/span>/);
+  assert.doesNotMatch(html, /Juno|Willow|profile=|<select|You asked to connect as/, 'the owner chooses the connection, not the page');
+  assert.equal(/capy_test_|user_juno|project_01EXAMPLE/.test(html), false, 'no key, actor or project id is shown');
+  assert.deepEqual(pendingRows(env), [null]);
+});
+
+test('hostile query values never reach the sign-in page and are stored unchanged', async () => {
+  const env = twoAgents(), hostile = '"><script>alert(1)</script>&x=1\'<b>';
+  const query = await signInQuery(env, { state: hostile, profile: 'willow' });
+  const response = await call(env, '/authorize?' + query);
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  for (const markup of ['<script>', '</script>', '<b>', 'alert(1)']) assert.equal(html.includes(markup), false, markup);
+  assert.deepEqual(env.DB.raw.prepare('SELECT state, requested_identity_id FROM oauth_requests').all().map(row => ({ ...row })),
+    [{ state: hostile, requested_identity_id: 'willow' }]);
+});
+
+test('a request that fails the usual checks starts no sign-in, with several profiles as with one', async () => {
+  const env = twoAgents();
+  const unknown = await call(env, '/authorize?response_type=code&client_id=nope&redirect_uri=' + encodeURIComponent(REDIRECT));
+  assert.doesNotMatch(await unknown.text(), /Pairing code/);
+  for (const bad of [{ response_type: 'token' }, { code_challenge_method: 'plain' }, { resource: 'https://evil.example/mcp' }, { state: 's'.repeat(2049) }]) {
+    const response = await call(env, '/authorize?' + await signInQuery(env, bad));
+    assert.equal(response.status, 302, JSON.stringify(Object.keys(bad)));
+    assert.ok(new URL(response.headers.get('Location')).searchParams.get('error'));
+  }
+  assert.deepEqual(pendingRows(env), []);
+});
+
+test('a chosen connection is stored with the pending sign-in and named on the waiting page', async () => {
+  const env = twoAgents(), s = await signIn(env, undefined, undefined, undefined, 'willow');
+  assert.equal(s.requested, 'willow');
+  assert.match(s.html, /You asked to connect as <strong>Willow &lt;agent&gt;<\/strong>/);
+  assert.match(s.html, /Approving the connection you asked for lets that app read and change Capy data as <strong>Willow &lt;agent&gt;<\/strong>, in 1 approved projects\./);
+  assert.doesNotMatch(s.html, /every project that key can reach/, 'a project-limited choice is not described as the whole key');
+  assert.match(s.html, /Pairing code/);
+  assert.deepEqual(pendingRows(env), ['willow']);
+  const again = await call(env, '/authorize/continue?request=' + s.request, { headers: { Cookie: s.cookie } });
+  assert.match(await again.text(), /You asked to connect as <strong>Willow &lt;agent&gt;<\/strong>/);
+  // The choice alone grants nothing: only the owner's approval binds a profile.
+  assert.equal(env.DB.raw.prepare('SELECT count(*) n FROM oauth_grant_identities').get().n, 0);
+  assert.equal(env.DB.raw.prepare('SELECT approved FROM oauth_requests').get().approved, 0);
+});
+
+test('an unknown, disabled, repeated or keyless profile hint is not stored and changes nothing else', async () => {
+  const env = twoAgents(), entries = JSON.parse(env.BRIDGE_IDENTITIES_JSON);
+  entries.juno.enabled = false;
+  const { nickname, ...rest } = entries.willow, third = { ...rest, name: 'Third', credential_binding: 'THIRD_CAPY_KEY' };
+  env.BRIDGE_IDENTITIES_JSON = JSON.stringify({ ...entries, third, spare: { ...third, name: 'Spare', credential_binding: 'SPARE_CAPY_KEY' } });
+  env.SPARE_CAPY_KEY = 'capy_test_spare';
+  const asks = [['missing'], ['juno'], ['third'], ['willow', 'spare'], ['legacy'], ['']];
+  for (const asked of asks) {
+    const query = await signInQuery(env);
+    for (const value of asked) query.append('profile', value);
+    const response = await call(env, '/authorize?' + query);
+    assert.equal(response.status, 200, asked.join());
+    assert.ok(response.headers.get('Set-Cookie'));
+    const html = await response.text();
+    assert.doesNotMatch(html, /You asked to connect as|Juno|Third/, asked.join());
+  }
+  // Five sign-ins may wait at once, so the oldest made room for the last; none of them stored a profile.
+  assert.deepEqual(pendingRows(env), [null, null, null, null, null]);
+});
+
+test('legacy and single-profile installs store no choice, whatever the query says', async () => {
+  const single = twoAgents(), entries = JSON.parse(single.BRIDGE_IDENTITIES_JSON);
+  entries.juno.enabled = false; single.BRIDGE_IDENTITIES_JSON = JSON.stringify(entries);
+  for (const env of [environment(), single]) {
+    const response = await call(env, '/authorize?' + await signInQuery(env, { profile: 'juno' }));
+    assert.equal(response.status, 200);
+    assert.ok(response.headers.get('Set-Cookie'));
+    const html = await response.text();
+    assert.doesNotMatch(html, /You asked to connect as/);
+    assert.match(html, /Pairing code/);
+    assert.deepEqual(pendingRows(env), [null]);
+  }
 });

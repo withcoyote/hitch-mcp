@@ -8,7 +8,7 @@
 import { capy, CapyError } from './capy.mjs';
 import { canonical, sha256hex } from './crypto.mjs';
 import { HELD, projectScope, queue } from './deliveries.mjs';
-import { identityEnabled, identityId, projectAllowed } from './identities.mjs';
+import { actorMatches, identityEnabled, identityId, projectAllowed } from './identities.mjs';
 import { isBridgeActor, isBridgeAuthored } from './bridge-authors.mjs';
 import payloadSchema from '../contracts/capy-activity-summary.schema.json' with { type: 'json' };
 
@@ -28,8 +28,8 @@ export const definition = {
   payloadSchema,
 };
 
-const isAgent = (actor, env) => actor?.kind === 'user' && actor.id === env.ACTOR_ID;
-const actorOf = actor => (actor?.kind === 'user' || actor?.kind === 'thread') && ID.test(actor.id ?? '') ? { kind: actor.kind, id: actor.id } : null;
+const isAgent = (actor, env) => actorMatches(env.ACTOR_KIND ?? 'user', env.ACTOR_ID, actor);
+const actorOf = actor => ['user', 'thread', 'service'].includes(actor?.kind) && ID.test(actor.id ?? '') ? { kind: actor.kind, id: actor.id } : null;
 const iso = ms => new Date(ms).toISOString();
 const at = value => Number.isFinite(Date.parse(value)) ? iso(Date.parse(value)) : null;
 const fingerprint = value => sha256hex(canonical(value));
@@ -53,7 +53,10 @@ async function listed(env, field, held) {
 // in it counts as news. An issue that appears later starts with nothing accounted for, so its check reports it.
 async function discover(env, now, held) {
   const identity = identityId(env);
-  const assignee = await listed(env, 'assignee', held), mentioned = await listed(env, 'mentioned', held);
+  // Capy assigns issues to members and threads and tracks mentions of members, so a service-user
+  // profile has nothing to list: skip both reads rather than send Capy an id it does not accept there.
+  const member = (env.ACTOR_KIND ?? 'user') === 'user';
+  const assignee = member ? await listed(env, 'assignee', held) : new Map(), mentioned = member ? await listed(env, 'mentioned', held) : new Map();
   const known = new Map((await env.DB.prepare('SELECT id, code, project, assigned, mentioned, updated_at, closed FROM issues WHERE identity_id = ?').bind(identity).all()).results.map(row => [row.id, row]));
   const baseline = !await env.DB.prepare("SELECT 1 FROM state WHERE identity_id = ? AND key = 'issues_baseline'").bind(identity).first();
   const writes = [], current = new Set();
@@ -127,10 +130,11 @@ async function check(env, row, subs, now, held) {
   let found;
   try { found = await changesIn(env, row, now, held); }
   catch (e) {
-    // An issue that has gone or cannot be read must not hold up the others. Anything else stops the run.
+    // An issue that has gone or cannot be read must not hold up the others: an unreadable one waits for the
+    // ten-minute recheck like any settled issue. Anything else stops the run.
     if (!(e instanceof CapyError) || ![403, 404].includes(e.status)) throw e;
     if (e.status === 404) await env.DB.prepare('DELETE FROM issues WHERE identity_id = ? AND id = ? AND ' + HELD).bind(identity, row.id, held.lease, identity).run();
-    else await env.DB.prepare('UPDATE issues SET checked_at = ? WHERE identity_id = ? AND id = ? AND ' + HELD).bind(now, identity, row.id, held.lease, identity).run();
+    else await env.DB.prepare('UPDATE issues SET checked_at = ?, seen_updated_at = updated_at WHERE identity_id = ? AND id = ? AND ' + HELD).bind(now, identity, row.id, held.lease, identity).run();
     return 0;
   }
   const statements = [env.DB.prepare('UPDATE issues SET comments = ?, seen_assigned = ?, seen_mentioned = ?, seen_updated_at = ?, checked_at = ? WHERE identity_id = ? AND id = ? AND ' + HELD)

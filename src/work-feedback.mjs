@@ -2,15 +2,18 @@
 // It does not turn a Capy reply into a completed queue job or transfer responsibility.
 import { capy, CapyError } from './capy.mjs';
 import { canonical, open, randomToken, sha256hex } from './crypto.mjs';
-import { signedHeaders } from './deliveries.mjs';
+import { logWake, projectScope, signedHeaders } from './deliveries.mjs';
+import { logEvent } from './gateway-log.mjs';
 import { authenticateCrewWorker } from './crew.mjs';
 import { identityEnabled, identityId, projectAllowed } from './identities.mjs';
 import { isBridgeAuthored } from './bridge-authors.mjs';
+import { bridgePosts } from './bridge-posts.mjs';
 import { resolveWorkResource } from './capy-access.mjs';
 import { position } from './threads.mjs';
 import { clientProfile } from './oauth.mjs';
+import { permittedCallback } from './callbacks.mjs';
 
-const DAY = 86_400_000, HOUR = 3_600_000, LEASE = 60_000, RETRIES = [60_000, 120_000, 300_000, 900_000, HOUR];
+const DAY = 86_400_000, HOUR = 3_600_000, MINUTE = 60_000, LEASE = 60_000, RETRIES = [60_000, 120_000, 300_000, 900_000, HOUR];
 const AUTHORITY = 'notification_only_recheck_user_authorization';
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,190}$/;
 const enabled = env => env.OWNERSHIP_ENABLED === 'true' && env.DOT_ROUTING_ENABLED === 'true' && identityEnabled(env)
@@ -51,7 +54,7 @@ async function scanOne(env, owner, deadline) {
       }
     } else page = await capy(env, '/issues/' + owner.resource_ref + '/comments', {}, deadline);
     if (!Array.isArray(page.items) || page.items.length > 1000) throw new Error('invalid_page');
-    const seen = JSON.parse(state.seen), currentIssueFingerprints = {}, changes = [];
+    const seen = JSON.parse(state.seen), currentIssueFingerprints = {}, found = [];
     for (const item of page.items) {
       if (!ID.test(item?.id ?? '')) continue;
       const source = owner.resource_kind === 'issue' ? 'comment' : item.source;
@@ -60,11 +63,13 @@ async function scanOne(env, owner, deadline) {
       const stamp = await sha256hex(canonical([item.id, item.text ?? item.body ?? '', item.editedAt ?? null]));
       const was = seen[root], occurred = Date.parse(item.editedAt ?? item.createdAt);
       if (was !== stamp && !isBridgeAuthored(env, item) && Number.isFinite(occurred) && occurred > floor) {
-        changes.push({ message_id: item.id, source, occurred_at: new Date(occurred).toISOString() });
+        found.push({ message_id: item.id, source, occurred_at: new Date(occurred).toISOString() });
       }
       seen[root] = stamp;
       currentIssueFingerprints[root] = stamp;
     }
+    const posted = owner.resource_kind === 'thread' ? await bridgePosts(env, found.map(c => c.message_id)) : new Set();
+    const changes = found.filter(c => !posted.has(c.message_id));
     const cursor = owner.resource_kind === 'thread' ? page.cursor ?? page.items.at(-1)?.id ?? state.cursor : null;
     const now = Date.now(), statements = [], notificationIds = [];
     // References only. No prompt, reply text, credentials, or broad recipient list enters a callback.
@@ -95,10 +100,21 @@ async function scanOne(env, owner, deadline) {
     cursor, JSON.stringify(owner.resource_kind === 'issue' ? currentIssueFingerprints : Object.fromEntries(Object.entries(seen).slice(-200))), now, ...resourceValues(owner), owner.epoch,
     lease, now, ...ownerValues(owner)));
     await env.DB.batch(statements);
-  } catch {
-    await sql(env, `UPDATE work_feedback_state SET checked_at=?,problem='feedback_read_unavailable',lease=NULL,lease_until=0
+  } catch (error) {
+    // Back off as the event scan does: Capy's Retry-After or a refused key pauses this profile's feedback
+    // scans, and a resource Capy forbids is not read again for ten minutes.
+    const failed = Date.now(), status = error instanceof CapyError ? error.status : null;
+    const pause = status === 429 ? failed + Math.min(Math.max((error.retryAfter ?? 0) * 1000, MINUTE), 15 * MINUTE)
+      : status === 401 ? failed + 10 * MINUTE : 0;
+    await sql(env, `UPDATE work_feedback_state SET checked_at=?,problem='feedback_read_unavailable',lease=NULL,lease_until=?
       WHERE namespace=? AND resource_kind=? AND resource_id=? AND epoch=? AND lease=?`,
-    Date.now(), ...resourceValues(owner), owner.epoch, lease).run();
+    failed, status === 403 ? failed + 10 * MINUTE : 0, ...resourceValues(owner), owner.epoch, lease).run();
+    if (error instanceof CapyError) await logEvent(env, { kind: 'capy', status: pause ? 'paused' : 'error', reason: error.reason,
+      detail: 'owner feedback scan' + (status ? ' · HTTP ' + status : '') + (pause ? ' · paused until ' + new Date(pause).toISOString().slice(11, 16) + ' UTC' : '') });
+    if (!pause) return false;
+    await sql(env, `INSERT INTO state (identity_id,key,value) VALUES (?,'feedback_pause_until',?)
+      ON CONFLICT(identity_id,key) DO UPDATE SET value=excluded.value`, identityId(env), String(pause)).run();
+    return true;
   }
 }
 
@@ -118,13 +134,7 @@ const finalGuard = `SELECT MIN(s.expires_at,w.expires_at,d.lease_until,n.created
   WHERE n.id=? AND s.id=? AND n.identity_id=? AND n.namespace=? AND n.created_at>?
     AND d.state='sending' AND d.lease=? AND d.lease_until>? AND s.revision=? AND ${liveRecipient}`;
 
-function callbackAllowed(env, value) {
-  try {
-    const url = new URL(value);
-    return value === url.href && value.length <= 2048 && url.protocol === 'https:' && !url.port && !url.username && !url.password && !url.hash
-      && String(env.CALLBACK_HOSTS ?? '').split(',').map(v => v.trim()).includes(url.hostname);
-  } catch { return false; }
-}
+const callbackAllowed = (env, value) => permittedCallback(value, env) !== null;
 
 async function cleanupFeedback(env, now) {
   return env.DB.batch([
@@ -138,8 +148,9 @@ export async function deliverWorkFeedback(env, maintenance = {}) {
   if (!enabled(env)) return 0;
   await (maintenance.feedback ??= cleanupFeedback(env, Date.now())
     .catch(() => console.error(JSON.stringify({ event: 'feedback_cleanup_failed' }))));
-  const now = Date.now(), identity = identityId(env);
-  // The backfill budget belongs to this identity and namespace.
+  const now = Date.now(), identity = identityId(env), project = projectScope(env, 'n.project_id');
+  // The backfill budget belongs to this identity and namespace. Rows held by a narrowed project list are left out
+  // before the per-run limit, so they cannot crowd out feedback that may be sent.
   const [, { results: due }] = await env.DB.batch([
     sql(env, `INSERT OR IGNORE INTO work_feedback_deliveries (notification_id,sub_id,state,next_at,created_at,updated_at)
       SELECT n.id,s.id,'pending',?,?,? FROM work_feedback_notifications n JOIN crew_subscriptions s
@@ -148,11 +159,11 @@ export async function deliverWorkFeedback(env, maintenance = {}) {
       ORDER BY n.created_at LIMIT 64`, now, now, now, identity, env.OWNERSHIP_NAMESPACE, now, now - DAY),
     sql(env, `SELECT d.notification_id,d.sub_id ${recipientRows}
       WHERE d.state='pending' AND d.next_at<=? AND d.created_at>? AND n.created_at>?
-        AND n.identity_id=? AND n.namespace=? AND ${liveRecipient}
+        AND n.identity_id=? AND n.namespace=? AND ${liveRecipient} AND ${project.sql}
         AND d.sub_id NOT IN (SELECT sub_id FROM work_feedback_deliveries WHERE last_attempt_at>?
           GROUP BY sub_id HAVING SUM(attempts)>=24)
       ORDER BY d.created_at LIMIT 12`,
-    now, now - DAY, now - DAY, identity, env.OWNERSHIP_NAMESPACE, now, now, now, now - HOUR),
+    now, now - DAY, now - DAY, identity, env.OWNERSHIP_NAMESPACE, now, now, now, ...project.values, now - HOUR),
   ]);
   let sent = 0;
   for (const item of due) {
@@ -191,16 +202,17 @@ export async function deliverWorkFeedback(env, maintenance = {}) {
           status = response.status; await response.body?.cancel();
         } else state = 'pending';
       } catch (error) { state = !attempted && error instanceof CapyError && [403, 404].includes(error.status) ? 'cancelled' : 'pending'; }
-    } else if (!snapshot) state = 'pending'; // Wait for a lapsed subscription to renew; never choose another recipient.
+    } else state = 'pending'; // Wait for a lapsed subscription to renew or for policy to admit it again; never choose another recipient. It ages out after a day.
     if (attempted) state = status >= 200 && status < 300 ? 'delivered'
       : status != null && status < 500 && ![408, 429].includes(status) ? 'refused'
         : RETRIES[attempts - 1] ? 'pending' : 'failed';
     const done = Date.now();
     if (reservedAttempt && !attempted) await sql(env, `UPDATE work_feedback_deliveries SET attempts=MAX(0,attempts-1),attempt_token=NULL
       WHERE notification_id=? AND sub_id=? AND attempt_token=?`, item.notification_id, item.sub_id, lease).run();
-    await sql(env, `UPDATE work_feedback_deliveries SET state=?,status=?,lease=NULL,lease_until=0,attempt_token=NULL,next_at=?,updated_at=?
+    const settled = await sql(env, `UPDATE work_feedback_deliveries SET state=?,status=?,lease=NULL,lease_until=0,attempt_token=NULL,next_at=?,updated_at=?
       WHERE notification_id=? AND sub_id=? AND state='sending' AND lease=?`,
     state, status, done + (attempted ? RETRIES[attempts - 1] ?? 0 : 60_000), done, item.notification_id, item.sub_id, lease).run();
+    if (settled.meta?.changes && attempted) await logWake(env, state, attempted, status, attempts, 'owner feedback');
   }
   return sent;
 }
@@ -219,7 +231,9 @@ export async function tickWorkFeedback(env, maintenance = {}) {
       AND EXISTS (SELECT 1 FROM oauth_tokens t WHERE t.grant_id=r.owner_grant_id AND t.expires_at>?)
       AND EXISTS (SELECT 1 FROM crew_subscriptions s WHERE s.worker_id=w.id AND s.grant_id=w.grant_id AND s.expires_at>?)
     ORDER BY COALESCE(f.checked_at,0),r.resource_id LIMIT 4`, env.OWNERSHIP_NAMESPACE, identityId(env), now, now, now).all()).results;
-  for (const owner of owners) { if (Date.now() >= deadline) break; await scanOne(env, owner, deadline); }
+  const paused = await sql(env, `SELECT MAX(CAST(value AS INTEGER)) AS until FROM state
+    WHERE identity_id=? AND key IN ('capy_pause_until','feedback_pause_until')`, identityId(env)).first();
+  if (!(now < paused?.until)) for (const owner of owners) { if (Date.now() >= deadline || await scanOne(env, owner, deadline)) break; }
   await deliverWorkFeedback(env, maintenance);
 }
 

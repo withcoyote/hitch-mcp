@@ -159,6 +159,22 @@ test('an edit that adds a tag wakes, naming the message it replaces; editing a m
   assert.deepEqual(w.wakes().flatMap(x => x.data.mentions.map(m => [m.messageId, m.rootId])), [[edit.id, plain.id]]);
 });
 
+test('an edit of a tag reported long ago does not wake again, and edits take no room in what is remembered', async t => {
+  const w = await bridge(t, 'forward');
+  await w.subscribe();
+  await w.tool('add', { thread_id: THREAD });
+  await w.run();
+  const first = w.say(TAG + ' first request');
+  for (let n = 0; n < 100; n++) w.say(TAG + ' request ' + n);
+  for (let n = 0; n < 4; n++) await w.run();
+  const reported = () => w.wakes().flatMap(x => x.data.mentions.map(m => m.messageId));
+  assert.equal(reported().length, 101);
+  const edit = w.say(TAG + ' first request, reworded', { editOf: first.id });
+  await w.run(); await w.run();
+  assert.equal(reported().length, 101);
+  assert.equal(JSON.parse(w.env.DB.raw.prepare('SELECT seen FROM watches').get().seen)[edit.id], undefined);
+});
+
 test('every tag is reported when more than one event can hold arrive before the first read', async t => {
   const w = await bridge(t, 'forward');
   await w.subscribe();
@@ -271,7 +287,8 @@ test('a thread that has gone is marked in the list and does not hold up the othe
   delete w.capy.threads[THREAD];
   const tagged = w.say(TAG + ' in the other thread', {}, 'jam_other');
   await w.run(); await w.run();
-  assert.deepEqual((await w.tool('list')).structuredContent.watches.map(x => [x.thread_id, x.status]), [[THREAD, 'capy_not_found'], ['jam_other', 'watching']]);
+  // Both watches can be added in the same millisecond, so their order in the list is not part of this check.
+  assert.deepEqual((await w.tool('list')).structuredContent.watches.map(x => [x.thread_id, x.status]).sort(), [['jam_other', 'watching'], [THREAD, 'capy_not_found']]);
   assert.deepEqual(w.wakes().map(x => [x.data.threadId, x.data.projectId, x.data.mentions[0].messageId]), [['jam_other', 'project_2', tagged.id]]);
 });
 

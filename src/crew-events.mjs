@@ -1,11 +1,12 @@
 // Each enrolled worker has one callback. Task text and worker capabilities never enter a webhook.
 import { boundedText, canonical, open, randomToken, seal, sha256hex, signingKey } from './crypto.mjs';
-import { post, signedHeaders } from './deliveries.mjs';
+import { logWake, post, signedHeaders } from './deliveries.mjs';
 import { activeCrewWorker, authenticateCrewWorker, CREW_LIMITS, CrewError, maintainCrew } from './crew.mjs';
 import { Refused } from './events.mjs';
 import { clientProfile } from './oauth.mjs';
 import { cleanupChatRoutes } from './chat-routing.mjs';
 import { identityEnabled, identityId, resolveIdentityEnvironment } from './identities.mjs';
+import { permittedCallback } from './callbacks.mjs';
 
 export const CREW_EVENT = 'capy.worker.activity';
 const HOUR = 3_600_000, DAY = 24 * HOUR, MAX_SUBS = 64, LEASE_MS = 60_000;
@@ -31,13 +32,9 @@ export const crewEventDefinition = {
 };
 
 function destination(value, env) {
-  let url;
-  try { url = new URL(value); } catch { throw new Refused('callback_destination_blocked', -32015); }
-  const hosts = String(env.CALLBACK_HOSTS ?? '').split(',').map(v => v.trim()).filter(Boolean);
-  if (typeof value !== 'string' || value.length > 2048 || value !== url.href || url.protocol !== 'https:' || url.username || url.password || url.hash || url.port || !hosts.includes(url.hostname)) {
-    throw new Refused('callback_destination_blocked', -32015);
-  }
-  return url.href;
+  const href = permittedCallback(value, env);
+  if (!href) throw new Refused('callback_destination_blocked', -32015);
+  return href;
 }
 
 async function argumentsFor(env, grant, params, now) {
@@ -205,9 +202,10 @@ export async function deliverCrew(env, clock = () => Date.now(), maintenance = {
     const snapshot = await statement(env, `SELECT s.*, n.job_id, n.kind, n.created_at AS event_at FROM crew_subscriptions s
       JOIN crew_notifications n ON n.worker_id = s.worker_id AND n.grant_id = s.grant_id WHERE s.id = ? AND n.id = ?`, item.sub_id, item.notification_id).first();
     let attempted = false, registeredAttempt = false, attempts = claimed.attempts, state = 'cancelled', status = null;
-    if (snapshot) {
+    // A callback host the current policy leaves out is held like a legacy wake: no attempt, and it ages out after a day.
+    if (snapshot && !permittedCallback(snapshot.callback, env)) state = 'pending';
+    else if (snapshot) {
       try {
-        destination(snapshot.callback, env);
         const secret = await open(snapshot.secret, env.SUBSCRIPTION_ENCRYPTION_KEY, item.sub_id);
         const body = JSON.stringify({ eventId: item.notification_id, name: CREW_EVENT, timestamp: new Date(snapshot.event_at).toISOString(),
           data: { worker_id: snapshot.worker_id, job_id: snapshot.job_id, kind: snapshot.kind, authority: 'notification_only_recheck_user_authorization' } });
@@ -242,9 +240,11 @@ export async function deliverCrew(env, clock = () => Date.now(), maintenance = {
       // this dispatch fence, so removing a never-sent attempt cannot affect a later send.
       await statement(env, 'UPDATE crew_deliveries SET attempts = MAX(0, attempts - 1), attempt_token = NULL WHERE notification_id = ? AND sub_id = ? AND attempt_token = ?', item.notification_id, item.sub_id, lease).run();
     }
-    await statement(env, `UPDATE crew_deliveries SET state = ?, status = ?, lease = NULL, attempt_token = NULL,
+    const settled = await statement(env, `UPDATE crew_deliveries SET state = ?, status = ?, lease = NULL, attempt_token = NULL,
       next_at = ?, updated_at = ? WHERE notification_id = ? AND sub_id = ? AND state = 'sending' AND lease = ?`,
     state, status, done + delay, done, item.notification_id, item.sub_id, lease).run();
+    // A policy hold is retried every minute for a day, so only tried and failed wakes go to the owner's log.
+    if (settled.meta?.changes && (attempted || state === 'failed')) await logWake(env, state, attempted, status, attempts, 'crew task');
   }
   return sent;
 }

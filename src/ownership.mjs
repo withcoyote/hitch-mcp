@@ -239,7 +239,7 @@ export async function dispatchOwnedMutation(env, grant, proof, reservation) {
 }
 
 /** Only the server-side executor may settle a known response. Unknown/timeout stays blocking. */
-export async function settleOwnedMutation(env, reservation, verdict) {
+async function settleOwnedMutation(env, reservation, verdict) {
   const e = await executor(env, reservation);
   plain(verdict, ['outcome', 'receipt']);
   if (!['applied', 'not_applied', 'uncertain'].includes(verdict.outcome)) refuse('ownership_invalid_verdict');
@@ -284,6 +284,45 @@ export async function reconcileOwnedMutation(env, grant, proof, canonicalResourc
   verdict.outcome, hash, a.at, a.at, row.id, a.namespace, a.identity, a.grant, a.worker, a.epoch, ...currentValues(a, r), ...authValues(a)).run();
   if (changed.meta.changes !== 1) refuse('ownership_reconciliation_refused');
   return { operation_id: row.id, state: verdict.outcome, epoch: a.epoch };
+}
+
+// Owner resolution for the browser route in ownership-recovery.mjs ONLY, after Cloudflare Access has
+// verified the bridge owner. Never an MCP tool and never a worker's or caller's claimed outcome.
+// Capy offers no read that proves a timed-out write can no longer land, so this records the owner's
+// decision as such. It touches one 'uncertain' row, at the exact version the owner reviewed, and only
+// once the bridge's own request has long ended. It never repeats, cancels or retries the write.
+export const OWNER_RESOLUTION_MIN_AGE_MS = 10 * 60_000;
+const uncertainSelect = `SELECT o.id,o.namespace,o.resource_kind,o.resource_id,o.epoch,o.identity_id,o.worker_id,o.operation,
+  o.created_at,o.dispatched_at,o.updated_at,COALESCE(o.dispatched_at,o.created_at) AS started_at,r.resource_ref,r.project_id
+  FROM ownership_operations o LEFT JOIN ownership_resources r
+    ON r.namespace=o.namespace AND r.resource_kind=o.resource_kind AND r.resource_id=o.resource_id`;
+
+export async function listUncertainMutations(env, namespace, limit = 50) {
+  const { results } = await sql(env, uncertainSelect + ` WHERE o.namespace=? AND o.state='uncertain'
+    ORDER BY started_at, o.id LIMIT ?`, string(namespace), Math.min(Math.max(1, limit | 0), 100)).all();
+  return results ?? [];
+}
+
+export async function uncertainMutation(env, namespace, operationId) {
+  return sql(env, uncertainSelect + ` WHERE o.id=? AND o.namespace=? AND o.state='uncertain'`,
+    string(operationId, 100), string(namespace)).first();
+}
+
+/** expected is the row the owner reviewed; decision.valid_until is the reviewed preview's expiry. */
+export async function ownerResolveUncertainMutation(env, namespace, expected, decision) {
+  plain(decision, ['outcome', 'owner', 'valid_until']);
+  if (!['applied', 'not_applied'].includes(decision.outcome) || typeof decision.owner !== 'string' ||
+    !Number.isSafeInteger(decision.valid_until) || !Number.isSafeInteger(expected?.updated_at) ||
+    !Number.isSafeInteger(expected?.epoch)) refuse('ownership_invalid_arguments');
+  const at = Date.now();
+  const hash = await sha256hex(canonical({ resolution: 'owner_resolved', outcome: decision.outcome, owner: decision.owner, at }));
+  const changed = await sql(env, `UPDATE ownership_operations SET state=?,outcome_hash=?,settled_at=?,updated_at=?
+    WHERE id=? AND namespace=? AND state='uncertain' AND updated_at=? AND resource_kind=? AND resource_id=? AND epoch=?
+      AND COALESCE(dispatched_at,created_at)<=? AND ?>MAX(?,${NOW})`,
+  decision.outcome, hash, at, at, string(expected.operation_id, 100), string(namespace), expected.updated_at,
+  expected.resource_kind, string(expected.resource_id), expected.epoch, at - OWNER_RESOLUTION_MIN_AGE_MS, decision.valid_until, at).run();
+  if (changed.meta.changes !== 1) refuse('ownership_resolution_refused', expected.operation_id);
+  return { operation_id: expected.operation_id, state: decision.outcome, resolution: 'owner_resolved' };
 }
 
 /** Execute once. classify must map the real Capy response to a definitive outcome or uncertainty. */

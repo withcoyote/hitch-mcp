@@ -1,6 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { generate, METHODS } from '../contract/generate.mjs';
 
@@ -163,7 +163,7 @@ export function audit(pinned, spec, fieldPolicy) {
   return report;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   try {
     const { values, positionals } = parseArgs({
       options: { check: { type: 'boolean' }, 'field-policy': { type: 'string' } }, allowPositionals: true,

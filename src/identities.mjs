@@ -6,50 +6,91 @@ const ID = /^[a-z][a-z0-9_]{0,47}$/;
 const BINDING = /^[A-Z][A-Z0-9_]{0,63}$/;
 const ACTOR = /^[A-Za-z0-9][A-Za-z0-9_-]{0,159}$/;
 const PROJECT = /^project_[A-Za-z0-9_-]{1,120}$/;
+// The kind of Capy principal a profile's key acts as: a member ("user") or a Capy service user ("service").
+const ACTOR_KINDS = new Set(['user', 'service']);
+const actorKind = value => value === undefined ? 'user' : ACTOR_KINDS.has(value) ? value : null;
+// Whether an actor Capy reported is the configured principal. Capy reports a member as kind "user", and a service
+// user as kind "user" too, with an id that starts "service_" (its published IssueActorEncoded). A "service" kind is
+// also accepted, for a service-user profile only, in case Capy reports one that way later.
+export const actorMatches = (kind, id, actor) => typeof id === 'string' && id.length > 0 && actor?.id === id &&
+  (actor.kind === 'user' || (kind === 'service' && actor.kind === 'service'));
 // The agent's name in event subscriptions and payloads. It is operator configuration, bounded here and
 // used unchanged in event identities, so a deployed value must never be renamed.
 const TARGET = /^[a-z][a-z0-9_-]{0,31}$/;
 export const validTarget = value => typeof value === 'string' && TARGET.test(value);
 const displayName = target => validTarget(target) ? target[0].toUpperCase() + target.slice(1) : 'Agent';
-const RESERVED_BINDINGS = new Set(['DB', 'TARGET', 'ACTOR_ID', 'IDENTITY_ID', 'BRIDGE_IDENTITIES_JSON', 'CAPY_PROJECT_IDS',
+// Every other setting the Worker reads. A profile's key is read from its binding and the binding is removed from every
+// resolved environment, so naming one of these would both use its value as a Capy key and switch the setting off.
+// CAPY_API_KEY stays open: it is the legacy profile's own binding.
+const RESERVED_BINDINGS = new Set(['DB', 'CAPY_THREAD_CHOICE_ENABLED', 'TARGET', 'ACTOR_ID', 'ACTOR_KIND', 'IDENTITY_ID', 'BRIDGE_IDENTITIES_JSON', 'CAPY_PROJECT_IDS',
   'OWNERSHIP_IDENTITY_ID', 'OWNERSHIP_NAMESPACE', 'CAPY_USAGE_SCOPE_JSON', 'SUBSCRIPTION_ENCRYPTION_KEY',
-  'ACCESS_TEAM_DOMAIN', 'ACCESS_AUD', 'OWNER_EMAIL', 'CALLBACK_HOSTS', 'WORKSPACE_AGENT_TOKEN']);
+  'ACCESS_TEAM_DOMAIN', 'ACCESS_AUD', 'OWNER_EMAIL', 'CALLBACK_HOSTS', 'WORKSPACE_AGENT_TOKEN',
+  'BRIDGE_PROFILE_ENABLED', 'BRIDGE_PROFILE_NAME', 'BRIDGE_PROFILE_NAMESPACE', 'BRIDGE_PROFILE_NICKNAME', 'CAPY_EXECUTION_TARGETS_ENABLED',
+  'CAPY_OPTIONAL_WRITES', 'CAPY_USAGE_ENABLED', 'CONTINUITY_ENABLED', 'CONTINUITY_V2_WRITES_ENABLED', 'CREW_CONNECTION_DELEGATION_ENABLED',
+  'CREW_RENEW_ON_SUBSCRIBE', 'DOT_ROUTING_ENABLED', 'OAUTH_CLIENTS', 'OAUTH_REDIRECT_URIS', 'OPERATOR_CONTACT', 'OWNERSHIP_ENABLED',
+  'PRIVACY_NOTICE_URL', 'RESOURCE_PLANNING_ENABLED', 'WORKSPACE_AGENTS_JSON']);
 const binding = value => typeof value === 'string' && BINDING.test(value) && !RESERVED_BINDINGS.has(value);
 const actor = value => typeof value === 'string' && ACTOR.test(value);
-const FIELDS = new Set(['name', 'nickname', 'credential_binding', 'actor_id', 'target', 'project_ids', 'enabled']);
+const FIELDS = new Set(['name', 'nickname', 'credential_binding', 'actor_id', 'actor_kind', 'target', 'project_ids', 'enabled']);
 const resolved = new WeakMap();
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
 const text = (value, max) => typeof value === 'string' && value.length > 0 && value.length <= max &&
   value.trim() === value && !/[\u0000-\u001f\u007f]/.test(value);
+// A display name goes into "[Name · assistant]" labels, so it may not close one early.
+const label = value => text(value, 100) && !value.includes(']');
 const credential = value => typeof value === 'string' && value.length > 0 && value.length <= 8192 && !/[\s\u0000-\u001f\u007f]/.test(value);
 const source = env => resolved.get(env)?.source ?? env;
 
 export const identityId = env => resolved.get(env)?.id ?? (env?.IDENTITY_ID === undefined ? LEGACY
   : typeof env.IDENTITY_ID === 'string' && ID.test(env.IDENTITY_ID) ? env.IDENTITY_ID : null);
 
+// The parsed, validated registry for one exact BRIDGE_IDENTITIES_JSON string. The result depends on that string
+// alone, so a changed setting is simply another key and is parsed afresh. Entries are frozen all the way down so no
+// caller can change what the next lookup sees. Credentials are never cached: they are read from the Worker
+// environment on every lookup. The map is small and bounded; a Worker sees one setting per deployment.
+const PARSED = new Map(), MAX_PARSED = 4;
+const deepFreeze = value => {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const item of Object.values(value)) deepFreeze(item);
+  }
+  return value;
+};
+
 function registry(env) {
   env = source(env);
   if (!record(env)) return null;
+  // The legacy registry is built from several other settings each time and is not cached.
   if (env?.BRIDGE_IDENTITIES_JSON === undefined) {
     return { [LEGACY]: { name: env.BRIDGE_PROFILE_NAME || displayName(env.TARGET), nickname: env.BRIDGE_PROFILE_NICKNAME,
-      credential_binding: 'CAPY_API_KEY', actor_id: env.ACTOR_ID, target: env.TARGET, project_ids: '*', enabled: true } };
+      credential_binding: 'CAPY_API_KEY', actor_id: env.ACTOR_ID, actor_kind: env.ACTOR_KIND, target: env.TARGET, project_ids: '*', enabled: true } };
   }
   if (typeof env.BRIDGE_IDENTITIES_JSON !== 'string' || !env.BRIDGE_IDENTITIES_JSON.length || env.BRIDGE_IDENTITIES_JSON.length > MAX_CONFIG_BYTES) return null;
+  const configured = env.BRIDGE_IDENTITIES_JSON;
+  if (PARSED.has(configured)) return PARSED.get(configured);
+  const entries = parseRegistry(configured);
+  if (PARSED.size >= MAX_PARSED) PARSED.delete(PARSED.keys().next().value);
+  PARSED.set(configured, entries);
+  return entries;
+}
+
+// A malformed setting is cached as null, so it stays refused without being parsed again.
+function parseRegistry(configured) {
   try {
-    const entries = JSON.parse(env.BRIDGE_IDENTITIES_JSON);
+    const entries = JSON.parse(configured);
     if (!record(entries) || !Object.keys(entries).length || Object.keys(entries).length > MAX_PROFILES ||
         !Object.keys(entries).every(id => ID.test(id) && id !== '__proto__' && id !== 'constructor' && id !== 'prototype')) return null;
     // A misspelled field or malformed profile is a configuration error, never a request for wider access.
     for (const profile of Object.values(entries)) {
       if (!record(profile) || Object.keys(profile).some(key => !FIELDS.has(key)) || typeof profile.enabled !== 'boolean') return null;
-      if (!text(profile.name, 100) || (profile.nickname !== undefined && !text(profile.nickname, 100)) ||
-          !binding(profile.credential_binding) || !actor(profile.actor_id) ||
+      if (!label(profile.name) || (profile.nickname !== undefined && !text(profile.nickname, 100)) ||
+          !binding(profile.credential_binding) || !actor(profile.actor_id) || !actorKind(profile.actor_kind) ||
           !validTarget(profile.target)) return null;
       if (profile.project_ids !== '*' && (!Array.isArray(profile.project_ids) || !profile.project_ids.length ||
           profile.project_ids.length > MAX_PROJECTS || !profile.project_ids.every(id => typeof id === 'string' && PROJECT.test(id)) ||
           new Set(profile.project_ids).size !== profile.project_ids.length)) return null;
     }
-    return entries;
+    return deepFreeze(entries);
   } catch { return null; }
 }
 
@@ -64,16 +105,17 @@ export function resolveProfile(env, id) {
 function configuredProfile(root, entries, id) {
   if (typeof id !== 'string' || !ID.test(id)) return null;
   const configured = entries && Object.hasOwn(entries, id) ? entries[id] : null;
-  if (!configured || configured.enabled !== true || !text(configured.name, 100) ||
-      !binding(configured.credential_binding) || !actor(configured.actor_id) ||
+  if (!configured || configured.enabled !== true || !label(configured.name) ||
+      !binding(configured.credential_binding) || !actor(configured.actor_id) || !actorKind(configured.actor_kind) ||
       !validTarget(configured.target) || !credential(root[configured.credential_binding])) return null;
   const projects = configured.project_ids === '*' ? '*' : Object.freeze([...configured.project_ids]);
   return Object.freeze({ id, name: configured.name, ...(configured.nickname ? { nickname: configured.nickname } : {}),
-    credentialBinding: configured.credential_binding, actorId: configured.actor_id, target: configured.target, projectIds: projects });
+    credentialBinding: configured.credential_binding, actorId: configured.actor_id, actorKind: actorKind(configured.actor_kind),
+    target: configured.target, projectIds: projects });
 }
 
 function profileKey(profile) {
-  return JSON.stringify([profile.id, profile.credentialBinding, profile.actorId, profile.target,
+  return JSON.stringify([profile.id, profile.credentialBinding, profile.actorId, profile.actorKind, profile.target,
     profile.projectIds === '*' ? '*' : [...profile.projectIds].sort()]);
 }
 
@@ -84,6 +126,7 @@ function environmentForProfile(root, entries, profile) {
   for (const item of Object.values(entries)) if (binding(item.credential_binding)) delete result[item.credential_binding];
   result.CAPY_API_KEY = root[profile.credentialBinding];
   result.ACTOR_ID = profile.actorId;
+  result.ACTOR_KIND = profile.actorKind;
   result.TARGET = profile.target;
   result.IDENTITY_ID = profile.id;
   result.OWNERSHIP_IDENTITY_ID = profile.id;
@@ -105,7 +148,8 @@ function currentProfile(env) {
     return env.BRIDGE_IDENTITIES_JSON === undefined && identityId(env) === LEGACY && env.CAPY_PROJECT_IDS === undefined ? profile : null;
   }
   return saved.key === profileKey(profile) && saved.credential === source(env)[profile.credentialBinding] &&
-    env.CAPY_API_KEY === saved.credential && env.ACTOR_ID === profile.actorId && env.TARGET === profile.target &&
+    env.CAPY_API_KEY === saved.credential && env.ACTOR_ID === profile.actorId && env.ACTOR_KIND === profile.actorKind &&
+    env.TARGET === profile.target &&
     env.IDENTITY_ID === profile.id && env.OWNERSHIP_IDENTITY_ID === profile.id &&
     JSON.stringify(env.CAPY_PROJECT_IDS) === JSON.stringify(profile.projectIds) ? profile : null;
 }
@@ -132,9 +176,14 @@ export function allIdentityEnvironments(env) {
 // Automatic feedback must recognize historical bridge-authored messages even if that
 // profile is now disabled or its credential has been removed. Only the validated,
 // server-owned registry supplies these actor IDs; display names and message text do not.
-export function configuredBridgeActorIds(env) {
-  const entries = registry(source(env));
-  return Object.freeze([...new Set(Object.values(entries ?? {}).map(profile => profile.actor_id).filter(actor))]);
+// Each entry is { kind, id }: a member and a service user are different principals even if their ids matched.
+export function configuredBridgeActors(env) {
+  const entries = registry(source(env)), seen = new Map();
+  for (const profile of Object.values(entries ?? {})) {
+    const kind = actorKind(profile.actor_kind);
+    if (kind && actor(profile.actor_id)) seen.set(kind + ':' + profile.actor_id, Object.freeze({ kind, id: profile.actor_id }));
+  }
+  return Object.freeze([...seen.values()]);
 }
 
 // Public health reports fixed configuration labels only, never names, project scopes or keys.
