@@ -164,12 +164,13 @@ export async function unsubscribe(env, grant, params) {
     const args = subscriptionArguments(params, env);
     ids = [await subscriptionId(url, params.name, args, identity, grant), await legacySubscriptionId(url, params.name, args, identity)];
   }
-  // Cancel while the owned subscription row still supplies authority. An absent row is not
-  // permission to cancel orphaned receipts belonging to somebody else's expired connection.
+  // Cancel while the owned subscription row, or this grant's own renewal record for it, still supplies
+  // authority. Neither is permission to cancel orphaned receipts of somebody else's expired connection.
   const now = Date.now();
   await env.DB.batch([...await rememberSubscriptions(env, identity), ...ids.flatMap(id => [
-    env.DB.prepare("UPDATE deliveries SET state = 'cancelled', updated_at = ? WHERE sub = ? AND identity_id = ? AND state IN ('pending','sending') AND EXISTS (SELECT 1 FROM subscriptions WHERE id = ? AND grant_id = ? AND identity_id = ? AND " + GRANT + ')')
-      .bind(now, id, identity, id, grant, identity, grant, identity, now),
+    env.DB.prepare("UPDATE deliveries SET state = 'cancelled', updated_at = ? WHERE sub = ? AND identity_id = ? AND state IN ('pending','sending') AND " + GRANT +
+      ' AND (EXISTS (SELECT 1 FROM subscriptions WHERE id = ? AND grant_id = ? AND identity_id = ?) OR EXISTS (SELECT 1 FROM state WHERE identity_id = ? AND key = ?))')
+      .bind(now, id, identity, grant, identity, now, id, grant, identity, identity, expectedKey(grant, id)),
     env.DB.prepare('DELETE FROM subscriptions WHERE id = ? AND grant_id = ? AND identity_id = ? AND ' + GRANT)
       .bind(id, grant, identity, grant, identity, now),
     env.DB.prepare('DELETE FROM state WHERE identity_id = ? AND key = ? AND ' + GRANT)

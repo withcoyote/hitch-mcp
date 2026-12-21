@@ -244,6 +244,18 @@ test('a run that died while sending is picked up again after two minutes', async
   assert.deepEqual(delivery(env, 'evt_stuck'), { state: 'delivered', status: 202, attempts: 2 });
 });
 
+test('unsubscribing after expiry cleanup removed the row still cancels its waiting wake, so resubscribing does not send it', async t => {
+  const { env, access } = await connected(), seen = fakeChatGPT(t);
+  const { id } = (await rpc(env, access, 'events/subscribe', subscription())).body.result;
+  await queued(env, id, 'evt_after_cleanup', Date.now());
+  env.DB.raw.prepare('DELETE FROM subscriptions WHERE id = ?').run(id);
+  assert.equal((await rpc(env, access, 'events/unsubscribe', { id })).body.error, undefined);
+  assert.equal(delivery(env, 'evt_after_cleanup').state, 'cancelled');
+  assert.equal((await rpc(env, access, 'events/subscribe', subscription())).body.result.id, id);
+  await tick(env, Date.now() + 60_000);
+  assert.equal(events(seen).length, 0);
+});
+
 test('an event whose subscription is gone is cancelled without calling out', async t => {
   const { env, access } = await connected();
   const seen = fakeChatGPT(t);
