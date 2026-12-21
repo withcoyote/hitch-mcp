@@ -203,7 +203,7 @@ function waiting(request, env, id, code, requested, redirect) {
     '<div class="codebox"><span class="label">Pairing code</span><span class="code">' + code.slice(0, 4) + '<i>-</i>' + code.slice(4) + '</span>' +
     '<span class="status"><span class="dot"></span>Listening for approval. This page continues by itself.</span></div>' +
     (env.ACCESS_AUD ? '<div class="actions"><a class="btn" href="/approve?code=' + code + '">I’m the owner, review and approve' + ICONS.arrow + '</a></div>' +
-      '<p class="hint">Approving from another device? The owner of this bridge approves this code at ' + html(issuer(request)) + '/approve. ' +
+      '<p class="hint">To approve from another device, the owner opens ' + html(issuer(request)) + '/approve there and enters this code. ' +
       'The code stops working after ten minutes.</p>'
       : '<p class="hint">Give this code to the owner of this bridge. It stops working after ten minutes.</p>');
   return layout({ title: 'Waiting for the bridge owner', body, state: 'live', refresh: '/authorize/continue?request=' + id, host: new URL(request.url).host });

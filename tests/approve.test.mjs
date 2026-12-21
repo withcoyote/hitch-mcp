@@ -34,7 +34,7 @@ const approved = env => env.DB.raw.prepare('SELECT count(*) AS n FROM oauth_requ
 
 test('the owner, signed in through Access, approves by typing the pairing code and ChatGPT\'s window continues', async t => {
   const env = bridge(t), s = await signIn(env);
-  assert.match(s.html, /approves this code at https:\/\/bridge\.example\/approve/);
+  assert.match(s.html, /the owner opens https:\/\/bridge\.example\/approve there and enters this code/);
   const form = await open(env, await token());
   assert.equal(form.status, 200);
   const shown = await form.text();
@@ -93,7 +93,7 @@ test('entering a code only shows the stored request; nothing is approved until t
   assert.equal(approved(env), 0, 'entering the code approves nothing');
   assert.equal(env.DB.raw.prepare('SELECT count(*) n FROM oauth_grant_identities').get().n, 0);
   assert.match(html, /<h1>Approve ChatGPT\?<\/h1>/);
-  assert.match(html, /if someone else sent you this code or asked you to approve it, do not approve it/);
+  assert.match(html, /Do not approve a code that someone else sent you or asked you to approve/);
   assert.ok(html.includes(connector), 'the full callback address is shown');
   assert.match(html, /<dt>Connector<\/dt><dd><span class="mono">mallory_connector_1<\/span>/);
   assert.match(html, /<dt>App<\/dt><dd>ChatGPT<\/dd>/);
@@ -322,7 +322,7 @@ test('the owner can enter only the code: the review shows and approves the conne
   assert.equal(shown.status, 200);
   const html = await shown.text();
   assert.match(html, /<option value="kiwi" selected>Kiwi &amp; friends &lt;test&gt; — 2 approved projects \(requested\)<\/option>/, 'the requested profile is preselected and labelled');
-  assert.match(html, /This connection profile was chosen by the sign-in, not by you\. Check that it is the one you mean/);
+  assert.match(html, /The sign-in asked for this profile\. Check that it is the one you want this app to have/);
   assert.match(html, /Approving lets that app read and change Capy data as <strong>Kiwi &amp; friends &lt;test&gt;<\/strong>, in 2 approved projects\./);
   assert.doesNotMatch(html, /every project that key can reach/);
   assert.doesNotMatch(html, /not the connection the sign-in asked for/);
@@ -338,7 +338,7 @@ test('the owner can give a sign-in another connection than the one it asked for'
   const html = await shown.text();
   assert.match(html, /<option value="kiwi">Kiwi &amp; friends &lt;test&gt; — 2 approved projects \(requested\)<\/option>/);
   assert.match(html, /<option value="legacy" selected>Tundra — all projects available to this account<\/option>/);
-  assert.doesNotMatch(html, /chosen by the sign-in, not by you/, 'the owner chose this profile');
+  assert.doesNotMatch(html, /The sign-in asked for this profile/, 'the owner chose this profile');
   assert.equal(approved(env), 0);
   assert.match(await (await submit(env, await token(), s.pairing, ORIGIN, 'legacy', confirmValue(html))).text(), /Approved/);
   assert.equal(grantOf(env, s.request), 'legacy', 'the owner decides, not the requester');
@@ -360,7 +360,7 @@ test('a single-profile install shows no requested connection, warning or second 
   const html = await (await submit(env, await token(), s.pairing)).text();
   assert.doesNotMatch(html, /\(requested\)|not the connection the sign-in asked for|Choose a different connection|<select/);
   assert.match(html, /<dt>Connection<\/dt><dd>Kiwi<span class="sub">all projects available to this account<\/span><\/dd>/);
-  assert.doesNotMatch(html, /chosen by the sign-in, not by you/);
+  assert.doesNotMatch(html, /The sign-in asked for this profile/);
   assert.match(html, /in every project that key can reach/, 'the single-profile notice is unchanged');
 });
 

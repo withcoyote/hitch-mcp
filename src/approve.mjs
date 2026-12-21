@@ -171,12 +171,12 @@ async function review(request, env, row, code, selected, now, problem = '') {
       profiles.map(profile => { const id = identityId(profile), resolved = resolveProfile(env, id);
         return '<option value="' + escape(id) + '"' + (id === selected ? ' selected' : '') + '>' + resolvedProfileLabel(resolved) + (id === asked ? ' (requested)' : '') + '</option>'; }).join('') +
       '</select></label>' +
-      (askedProfile && selected === asked ? '<p class="hint">This connection profile was chosen by the sign-in, not by you. Check that it is the one you mean to give this app before you approve it.</p>' : '')
+      (askedProfile && selected === asked ? '<p class="hint">The sign-in asked for this profile. Check that it is the one you want this app to have before you approve.</p>' : '')
     : hidden('identity_id', sole ? sole.id : '');
   const body = '<h1>' + escape(title) + '</h1><p class="lede">' + (several ? 'Choose which Capy account this connection uses. It will be able to read and change Capy data as that account.'
       : sole ? 'It will be able to read and change Capy data as <strong>' + escape(sole.name) + '</strong>.' : '') + '</p>' +
     '<div class="stack">' + (here ? verdict('ok', 'Started in this browser, ' + ago(now, row.created_at), 'This is the sign-in in the window you came from.')
-      : verdict('warn', 'Started in another browser or device', 'Approve it only if you started it yourself: if someone else sent you this code or asked you to approve it, do not approve it.')) +
+      : verdict('warn', 'Started in another browser or device', 'Approve it only if you started it yourself. Do not approve a code that someone else sent you or asked you to approve.')) +
     (others ? verdict('warn', others + ' other sign-in' + (others === 1 ? ' is' : 's are') + ' also waiting', 'If you started only one, someone else started the others.') : '') + '</div>' +
     '<dl class="facts"><dt>App</dt><dd>' + escape(app) + '</dd>' +
     (connector ? '<dt>Connector</dt><dd><span class="mono">' + escape(connector) + '</span><span class="sub">Check that it is the connector you created.</span></dd>'
@@ -217,8 +217,8 @@ async function revocation(request, env, now, fields, ownerUntil) {
   const confirming = fields.getAll('confirm').length === 1 && fields.get('confirm') === grant &&
     fields.getAll('identity_id').length === 1 && fields.get('identity_id') === row.identity_id;
   if (!confirming) {
-    const response = ownerPage(env, { title: 'Revoke this connection?', body: '<h1>Revoke this connection?</h1><p class="lede">Revoking ends this connection now. ' +
-      'The app loses its sign-in at once and cannot renew it. To use this bridge again it has to sign in again, and you have to approve that sign-in.</p>' +
+    const response = ownerPage(env, { title: 'Revoke this connection?', body: '<h1>Revoke this connection?</h1><p class="lede">The app loses its sign-in now and cannot renew it. ' +
+      'To use this bridge again it has to sign in again, and you have to approve it.</p>' +
       '<dl class="facts"><dt>Connection profile</dt><dd>' + shown.profile + '</dd><dt>Client app</dt><dd>' + shown.app + '</dd><dt>Approved</dt><dd>' + shown.approved + '</dd>' +
       '<dt>Sign-in lasts until</dt><dd>' + shown.until + ', unless the app renews it</dd></dl>' +
       '<form method="post" action="/approve">' + hidden('revoke', grant) + hidden('identity_id', row.identity_id) + hidden('confirm', grant) +
