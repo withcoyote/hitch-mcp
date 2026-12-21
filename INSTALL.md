@@ -1,4 +1,4 @@
-# Installing Bridge / Capy
+# Installing Hitch
 
 Steps 1 to 3 run on your own machine. Earlier checks covered a Wrangler dry run and a local D1 database. A v0.1.0 test deployment on `workers.dev` with Wrangler 4.172.1 covered D1, secrets, Access, health checks and Claude sign-in through the earlier one-step approval page. That Worker had no Capy key, and the test did not cover step 4, live Capy calls, ChatGPT or the current two-step approval. [Verification](docs/VERIFICATION.md) lists the evidence by revision.
 

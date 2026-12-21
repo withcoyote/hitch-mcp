@@ -1,8 +1,8 @@
-# Bridge / Capy
+# Hitch
 
 See also [Bridge / Devin](https://github.com/withcoyote/devin-mcp-bridge).
 
-Bridge / Capy is an MCP connector that lets ChatGPT, or another MCP client you allow, work with Capy: read Captain conversations, reply in a thread and hand off work. You run it yourself as a Cloudflare Worker with a D1 database.
+Hitch is an MCP connector that lets ChatGPT, or another MCP client you allow, work with Capy: read Captain conversations, reply in a thread and hand off work. You run it yourself as a Cloudflare Worker with a D1 database.
 
 ![ChatGPT and opt-in Claude connect through a self-hosted MCP bridge to Capy projects, issues and captain threads. Other clients are unverified; Dot notifications are experimental.](docs/images/overview.svg)
 

@@ -2,7 +2,7 @@
 
 ## Capy 0.12 and the API description fetched 2026-12-19
 
-Bridge / Capy uses the [pinned public API](../contracts/PROVENANCE.md). This table lists the parts of [Capy 0.12](https://capy.ai/changelog/0.12.0) you can use for conversations and handoffs.
+Hitch uses the [pinned public API](../contracts/PROVENANCE.md). This table lists the parts of [Capy 0.12](https://capy.ai/changelog/0.12.0) you can use for conversations and handoffs.
 
 | Action | Bridge behavior |
 | --- | --- |

@@ -1,4 +1,4 @@
-# Agent instructions — Bridge / Capy
+# Agent instructions — Hitch
 
 Read README.md, INSTALL.md, docs/COMPATIBILITY.md and SECURITY.md first. See docs/guide-run-captains-from-chatgpt.md and skills/README.md for workflows. Skills do not grant access.
 

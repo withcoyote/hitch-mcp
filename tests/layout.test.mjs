@@ -55,3 +55,13 @@ test('every human-facing page answers in the layout, under the same policy, what
     assert.match(html, /<div class="trace" data-s=flat>/, path + ' shows a stopped trace');
   }
 });
+
+test('every page names the product once in its header and says underneath whose it is and that Capy did not make it', async () => {
+  const env = environment();
+  for (const html of [(await signIn(env)).html, await (await call(env, '/approve')).text(), await layout({ title: 'T', body: '', owner: true, ownerLinks: true }).text()]) {
+    const name = /<header class=top><span class=mark>(?:<svg.*?<\/svg>)?([A-Za-z]+)<\/span>/.exec(html)?.[1];
+    assert.ok(name, 'the header carries the name');
+    assert.equal(html.split('<span>' + name + ' for Capy, by Coyote. Not made or endorsed by Capy.</span></footer>').length, 2);
+    assert.doesNotMatch(html, /Bridge \/ Capy/);
+  }
+});
