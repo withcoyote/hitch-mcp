@@ -93,14 +93,14 @@ Creating the application below was run on a live account. Signing in through it 
 In the Cloudflare dashboard, open **Zero Trust**, then **Access controls**, then **Applications**. (Older dashboards show this as Zero Trust, Access, Applications.)
 
 1. Choose **Create new application**, then **Self-hosted and private**, and continue.
-2. Under Public hostnames, the form offers separate subdomain, domain and path fields. If your `workers.dev` domain is awkward to pick there, choose **Switch to custom input** and type the whole address in one field: `<your worker address>/approve`, without `https://`.
+2. Under Public hostnames, the form offers separate subdomain, domain and path fields. If your `workers.dev` domain is awkward to pick there, choose **Switch to custom input** and type the whole address in one field: `<your worker address>/approve`, without `https://`. If you will use `OWNERSHIP_ENABLED`, choose **Add public hostname** and add `<your worker address>/owner-recovery` the same way, so one application, one policy and one AUD tag cover both owner pages. Add no other path: `/mcp`, `/register`, `/authorize`, `/token` and `/health` must stay outside Access.
 3. Under Access policies, choose **Create new policy**. Give it a name, leave the action as **Allow**, set the selector to **Emails** and enter your own email address. Add nothing else, and save the policy. It is attached to the application.
 4. Give the application a name and choose **Create**.
 5. Open the application again. On its **Additional settings** tab, choose **AUD tag** and copy the Application Audience (AUD) Tag.
 
 Put that tag into `ACCESS_AUD`, your team address `https://<team>.cloudflareaccess.com` into `ACCESS_TEAM_DOMAIN`, and the email from the policy into `OWNER_EMAIL`. Your team address is where the browser is sent when you open `/approve` once the application exists. Without these three the Worker refuses every approval.
 
-The Worker does not have to be deployed before you create the application; only its address has to be known. After step 8, opening `https://<your worker address>/approve` in a browser should send you to your Access login, while `/health` still answers directly.
+The Worker does not have to be deployed before you create the application; only its address has to be known. After step 8, opening `https://<your worker address>/approve` in a browser should send you to your Access login, while `/health` still answers directly. With ownership on, `/owner-recovery` should do the same; if it shows **Not available** with "No Access sign-in reached the bridge", that path is missing from the application.
 
 ## 7. Fill in the settings and secrets
 
@@ -135,7 +135,7 @@ curl -sS https://<your worker address>/health
 | `ACTOR_KIND` | text, optional | `user` (the default) when the key belongs to a Capy member, `service` when it belongs to a Capy service user. See [Service users](#service-users) |
 | `CALLBACK_HOSTS` | text | comma-separated hosts that may receive notifications; empty accepts none |
 | `ACCESS_TEAM_DOMAIN` | text | your Access address, `https://<team>.cloudflareaccess.com` |
-| `ACCESS_AUD` | text | the audience tag of the Access application that covers `/approve` |
+| `ACCESS_AUD` | text | the audience tag of the Access application that covers `/approve` (and `/owner-recovery` when ownership is on) |
 | `OWNER_EMAIL` | text | the only login that may approve a connection |
 | `CAPY_API_KEY` | secret | the agent's Capy API key. Every approved connection reads and writes with it, in **every project it can reach**. The default install has no narrower project limit |
 | `SUBSCRIPTION_ENCRYPTION_KEY` | secret | 32 random bytes, base64 (`openssl rand -base64 32`) |
@@ -152,7 +152,7 @@ Publish a privacy notice **first**, and set `PRIVACY_NOTICE_URL` and `OPERATOR_C
 
 `POST /register` and `GET /authorize` are public and are capped, not rate-limited. If you serve the Worker from your own Cloudflare zone, consider a rate limiting rule for those two paths; see [SECURITY.md](SECURITY.md). This is optional and untested here.
 
-Keep the defaults: the D1 database private, secrets only as Worker secrets, `/approve` behind Access, no schedule and no callback host. The Worker has no debug or log endpoint; do not add a public one.
+Keep the defaults: the D1 database private, secrets only as Worker secrets, `/approve` (and `/owner-recovery`, with ownership on) behind Access, no schedule and no callback host. The Worker has no debug or log endpoint; do not add a public one.
 
 ## Connecting ChatGPT
 
@@ -286,7 +286,7 @@ Keep the old Workers running until the last step.
 
 1. Create a new D1 database for the new Worker and run `schema.sql` on it (steps 4 and 5). Do not copy the old databases into it.
 2. Fill in its `wrangler.jsonc` as in step 7, with `BRIDGE_IDENTITIES_JSON` holding one profile per old Worker (its `TARGET`, `ACTOR_ID` and Capy key). Set each agent's key as its own secret, and a new `SUBSCRIPTION_ENCRYPTION_KEY`.
-3. Put the new Worker's `/approve` behind Access (step 6), deploy, and check `/health`.
+3. Put the new Worker's `/approve`, and `/owner-recovery` if ownership is on, behind Access (step 6), deploy, and check `/health`.
 4. In each client (ChatGPT, Claude), add a connector with the new Worker's `/mcp` address. Choose the agent on the sign-in page, then approve on the new `/approve`, checking that **Requested connection** names that agent. Repeat for each agent you use from that client.
 5. Check reads through each new connection, for example by listing Capy projects. An agent limited by `project_ids` should see only its own projects.
 6. Only after the owner confirms every connection works, remove the old connectors from the clients, then delete the old Workers and, when no longer needed, their D1 databases and secrets.

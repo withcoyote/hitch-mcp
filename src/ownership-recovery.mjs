@@ -291,7 +291,9 @@ async function resolveCommit(request, env, fields, requested) {
 }
 
 export async function ownerRecovery(request, env) {
-  if (!await isOwner(request, env)) return response('Not available', ['This page is only for the bridge owner signed in through Cloudflare Access.'], 403);
+  if (!await isOwner(request, env)) return response('Not available', ['This page is only for the bridge owner signed in through Cloudflare Access.',
+    // Access adds this header to every request it lets through, so without it Access does not cover this address.
+    ...(request.headers.has('Cf-Access-Jwt-Assertion') ? [] : ['No Access sign-in reached the bridge. Put /owner-recovery under the same Access application as /approve (INSTALL.md, step 6).'])], 403);
   try {
     configuration(env);
     if (request.method === 'GET') {
