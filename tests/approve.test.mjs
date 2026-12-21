@@ -439,7 +439,8 @@ test('the browser that started a sign-in goes from the link straight to its revi
   assert.equal(own.headers.get('Referrer-Policy'), 'same-origin');
   const html = await own.text();
   assert.match(html, /<h1>Approve ChatGPT\?<\/h1>/);
-  assert.match(html, /Started in this browser, less than a minute ago/);
+  assert.match(html, /Opened in this browser, less than a minute ago/);
+  assert.match(html, /Do not approve a code that someone else sent you or asked you to approve, or a sign-in link someone sent you/);
   assert.equal(confirmValue(html), s.request);
   assert.doesNotMatch(html, /Started in another browser or device/);
   for (const [label, cookie] of [['no cookie', undefined], ['another sign-in\'s cookie', other.cookie], ['a made-up cookie', '__Host-bridge_signin=' + 'a'.repeat(43)]]) {
@@ -451,6 +452,20 @@ test('the browser that started a sign-in goes from the link straight to its revi
   assert.match(await (await submit(env, await token(), s.pairing)).text(), /Started in another browser or device/);
   assert.equal(approved(env), 0, 'opening links and reviews approves nothing');
   assert.equal((await openLink(env, null, s.pairing, s.cookie)).status, 403, 'the link is still behind the owner\'s Access login');
+});
+
+test('a sign-in link someone else built, opened in the owner\'s browser, still carries the warning and no reassurance', async t => {
+  // Registration is open, so an attacker can register their own connector, build the /authorize link and send it to
+  // the owner. The owner's browser then holds the sign-in cookie, which proves only that this browser opened the link.
+  const env = bridge(t), connector = 'https://chatgpt.com/connector/oauth/attackerConnector1';
+  const s = await signIn(env, 'v'.repeat(50), connector);
+  const html = await (await openLink(env, await token(), s.pairing, s.cookie)).text();
+  assert.equal(confirmValue(html), s.request, 'the link still goes straight to the review');
+  assert.match(html, /Do not approve a code that someone else sent you or asked you to approve, or a sign-in link someone sent you/);
+  assert.match(html, /that does not show who started it/);
+  assert.doesNotMatch(html, /Started in this browser|class="verify v-ok"|in the window you came from/);
+  assert.match(html, /<dt>Connector<\/dt><dd><span class="mono">attackerConnector1<\/span><span class="sub">Check that it is the connector you created/);
+  assert.equal(approved(env), 0);
 });
 
 test('a link with an unknown or expired code shows the owner page with the problem on the code field', async t => {

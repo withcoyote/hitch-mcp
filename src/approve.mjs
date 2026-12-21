@@ -168,6 +168,7 @@ async function home(env, now, { title = 'Approve a connection', lead = 'Enter th
 // owner is shown the stored request before anything is approved, and the approval counts only for that request.
 // The owner chooses the connection here, from the profiles the operator configured; the sign-in's own request, if
 // it made one, is only preselected and labelled. selected: the profile to preselect. problem: why the page is shown again.
+const ONLY_YOUR_OWN = 'Approve it only if you started it yourself from your own app. Do not approve a code that someone else sent you or asked you to approve, or a sign-in link someone sent you.';
 async function review(request, env, row, code, selected, now, problem = '') {
   const profiles = allIdentityEnvironments(env);
   const others = await waitingCount(env, now, row.id), here = await sameBrowser(request, row);
@@ -185,8 +186,10 @@ async function review(request, env, row, code, selected, now, problem = '') {
     : hidden('identity_id', sole ? sole.id : '');
   const body = '<h1>' + escape(title) + '</h1><p class="lede">' + (several ? 'Choose which Capy account this connection uses. It will be able to read and change Capy data as that account.'
       : sole ? 'It will be able to read and change Capy data as <strong>' + escape(sole.name) + '</strong>.' : '') + '</p>' +
-    '<div class="stack">' + (here ? verdict('ok', 'Started in this browser, ' + ago(now, row.created_at), 'This is the sign-in in the window you came from.')
-      : verdict('warn', 'Started in another browser or device', 'Approve it only if you started it yourself. Do not approve a code that someone else sent you or asked you to approve.')) +
+    // The sign-in cookie proves only which browser opened /authorize, not who built that link: anyone can register a
+    // client and send the owner a sign-in link, so the warning stays on every review and "this browser" is never a pass.
+    '<div class="stack">' + verdict('warn', here ? 'Opened in this browser, ' + ago(now, row.created_at) : 'Started in another browser or device',
+      (here ? 'This browser opened the sign-in, but that does not show who started it. ' : '') + ONLY_YOUR_OWN) +
     (others ? verdict('warn', others + ' other sign-in' + (others === 1 ? ' is' : 's are') + ' also waiting', 'If you started only one, someone else started the others.') : '') + '</div>' +
     '<dl class="facts"><dt>App</dt><dd>' + escape(app) + '</dd>' +
     (connector ? '<dt>Connector</dt><dd><span class="mono">' + escape(connector) + '</span><span class="sub">Check that it is the connector you created.</span></dd>'
