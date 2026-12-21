@@ -271,7 +271,8 @@ test('a thread that has gone is marked in the list and does not hold up the othe
   delete w.capy.threads[THREAD];
   const tagged = w.say(TAG + ' in the other thread', {}, 'jam_other');
   await w.run(); await w.run();
-  assert.deepEqual((await w.tool('list')).structuredContent.watches.map(x => [x.thread_id, x.status]), [[THREAD, 'capy_not_found'], ['jam_other', 'watching']]);
+  // Both watches can be added in the same millisecond, so their order in the list is not part of this check.
+  assert.deepEqual((await w.tool('list')).structuredContent.watches.map(x => [x.thread_id, x.status]).sort(), [['jam_other', 'watching'], [THREAD, 'capy_not_found']]);
   assert.deepEqual(w.wakes().map(x => [x.data.threadId, x.data.projectId, x.data.mentions[0].messageId]), [['jam_other', 'project_2', tagged.id]]);
 });
 
