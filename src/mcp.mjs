@@ -131,14 +131,16 @@ function server(env, grant, client, ctx, diagnostic) {
 const MAX_BODY = 1_500_000;
 const METHODS = new Set(['server/discover', 'tools/list', 'tools/call', 'events/list', 'events/subscribe', 'events/unsubscribe', 'ping']);
 
+const refused = (body, status) => Response.json(body, { status, headers: { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } });
+
 export async function handleMcp(request, { identity: env, grant, client, recheck }, ctx) {
   // Server-to-server MCP normally has no Origin. If a browser supplies it, validate it exactly.
   const origin = request.headers.get('Origin');
   const allowedOrigins = [new URL(request.url).origin, ...(client === 'claude' ? ['https://claude.ai'] : client === 'chatgpt' ? ['https://chatgpt.com'] : [])];
-  if (origin !== null && !allowedOrigins.includes(origin)) return Response.json({ error: 'origin_not_allowed' }, { status: 403 });
+  if (origin !== null && !allowedOrigins.includes(origin)) return refused({ error: 'origin_not_allowed' }, 403);
   // Supplying parsedBody bypasses the SDK reader, so enforce the raw limit first.
   const text = await boundedText(request, MAX_BODY);
-  if (text === null) return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Request too large' } }, { status: 413 });
+  if (text === null) return refused({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Request too large' } }, 413);
   if (!await recheck()) return unauthorized(request);
   // Decoding malformed UTF-8 can expand a body when re-encoded. Leave that exceptional
   // oversize case and malformed or empty JSON to the SDK for its protocol-specific errors.
@@ -154,6 +156,7 @@ export async function handleMcp(request, { identity: env, grant, client, recheck
     responseMode: 'auto', maxRequestBodySize: MAX_BODY, maxSubscriptions: 0, keepAliveMs: 0 });
   const response = await handler.fetch(request, { parsedBody });
   response.headers.set('Cache-Control', 'private, no-store');
+  response.headers.set('X-Content-Type-Options', 'nosniff');
   // The dispatcher logs tool outcomes. Other requests include transport metadata.
   // Never clone the response or log caller-supplied IDs, names or error text.
   // A legacy batch can include refusals alongside dispatched tools. No individual

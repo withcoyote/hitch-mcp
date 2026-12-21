@@ -74,11 +74,22 @@ test('an approval cannot be collected from another browser, or twice', async () 
   const env = environment();
   const s = await signIn(env);
   await approve(env, s.pairing);
-  const stranger = await call(env, '/authorize/continue?request=' + s.request, { headers: { Cookie: 'bridge_signin=' + 'x'.repeat(43) } });
+  const stranger = await call(env, '/authorize/continue?request=' + s.request, { headers: { Cookie: '__Host-bridge_signin=' + 'x'.repeat(43) } });
   assert.equal(stranger.status, 200);
   assert.equal((await call(env, '/authorize/continue?request=' + s.request)).status, 200);
   assert.equal((await call(env, '/authorize/continue?request=' + s.request, { headers: { Cookie: s.cookie } })).status, 302);
   assert.equal((await call(env, '/authorize/continue?request=' + s.request, { headers: { Cookie: s.cookie } })).status, 200);
+});
+
+test('the sign-in cookie is a host-only __Host- cookie, and only that name continues a sign-in', async () => {
+  const env = environment(), s = await signIn(env);
+  const attributes = s.headers.get('Set-Cookie').split(/;\s*/);
+  assert.match(attributes[0], /^__Host-bridge_signin=[A-Za-z0-9_-]{43}$/);
+  assert.deepEqual(attributes.slice(1).filter(part => /^(Path|Domain|Secure)\b/i.test(part)), ['Path=/', 'Secure']);
+  await approve(env, s.pairing);
+  const subdomain = 'bridge_signin=' + s.cookie.split('=')[1];
+  assert.equal((await call(env, '/authorize/continue?request=' + s.request, { headers: { Cookie: subdomain } })).status, 200);
+  assert.equal((await call(env, '/authorize/continue?request=' + s.request, { headers: { Cookie: s.cookie } })).status, 302);
 });
 
 test('a sign-in request expires after ten minutes', async () => {

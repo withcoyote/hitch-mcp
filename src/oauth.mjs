@@ -13,7 +13,10 @@ const MAX_PENDING = 5, UNUSED_CLIENT_MS = 10 * 60_000, MAX_BODY = 16384;
 const UNUSED = 'id NOT IN (SELECT client_id FROM oauth_tokens) AND id NOT IN (SELECT client_id FROM oauth_requests)';
 const REQUEST_MS = 10 * 60_000, CODE_MS = 60_000, ACCESS_MS = 60 * 60_000, REFRESH_MS = 30 * 24 * 60 * 60_000;
 const PAIRING = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const json = (body, status = 200, headers = {}) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store', ...headers } });
+const json = (body, status = 200, headers = {}) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers } });
+// An authorization redirect carries a code or the request's state in its address: never stored, never passed on as a referrer.
+const redirectTo = url => new Response(null, { status: 302, headers: { Location: url, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff' } });
 const oauthError = (error, status = 400) => json({ error }, status);
 
 export const issuer = request => new URL(request.url).origin;
@@ -205,7 +208,7 @@ export async function authorize(request, env, now = Date.now()) {
   // A request with an unknown client or redirect address is never redirected anywhere. The address is checked
   // against the setting again, so a client registered before its app was switched off cannot start a sign-in.
   if (!client || !signInAdmitted(client.redirect_uris, redirect, env)) return page('Sign-in request not recognised', ['This sign-in request did not come from a registered app.']);
-  const fail = error => Response.redirect(redirect + '?' + new URLSearchParams({ error, iss: issuer(request), ...(q.get('state') ? { state: q.get('state') } : {}) }), 302);
+  const fail = error => redirectTo(redirect + '?' + new URLSearchParams({ error, iss: issuer(request), ...(q.get('state') ? { state: q.get('state') } : {}) }));
   if (q.get('response_type') !== 'code') return fail('unsupported_response_type');
   if (q.get('code_challenge_method') !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(q.get('code_challenge') ?? '')) return fail('invalid_request');
   if (q.get('resource') && ![resource(request), issuer(request), issuer(request) + '/'].includes(q.get('resource'))) return fail('invalid_target');
@@ -236,15 +239,16 @@ export async function authorize(request, env, now = Date.now()) {
   ]);
   if (!admitted.meta.changes) return fail('temporarily_unavailable');
   const response = waiting(request, env, id, code, requested);
-  // The cookie ties the approval to the browser that started it; the pairing code alone redeems nothing.
-  response.headers.append('Set-Cookie', 'bridge_signin=' + browser + '; Path=/authorize; Max-Age=600; HttpOnly; Secure; SameSite=Lax');
+  // The cookie ties the approval to the browser that started it; the pairing code alone redeems nothing. The __Host-
+  // prefix keeps it to this exact host, so a sibling subdomain cannot set or shadow it.
+  response.headers.append('Set-Cookie', '__Host-bridge_signin=' + browser + '; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax');
   return response;
 }
 
 export async function continueAuthorization(request, env, now) {
   const clock = () => now ?? Date.now();
   const id = new URL(request.url).searchParams.get('request') ?? '';
-  const browser = /(?:^|;\s*)bridge_signin=([A-Za-z0-9_-]{20,100})/.exec(request.headers.get('Cookie') ?? '')?.[1] ?? '';
+  const browser = /(?:^|;\s*)__Host-bridge_signin=([A-Za-z0-9_-]{20,100})/.exec(request.headers.get('Cookie') ?? '')?.[1] ?? '';
   const browserHash = await sha256hex(browser);
   const row = await env.DB.prepare('SELECT r.*, gi.identity_id, c.redirect_uris FROM oauth_requests r LEFT JOIN oauth_grant_identities gi ON gi.grant_id = r.id ' +
     'LEFT JOIN oauth_clients c ON c.id = r.client_id WHERE r.id = ? AND r.browser_hash = ? AND r.expires_at > ?').bind(id, browserHash, clock()).first();
@@ -263,7 +267,7 @@ export async function continueAuthorization(request, env, now) {
     'AND EXISTS (SELECT 1 FROM oauth_grant_identities gi WHERE gi.grant_id = oauth_requests.id AND gi.identity_id = ?)')
     .bind(codeHash, at + CODE_MS, id, at, row.identity_id).run();
   if (!claimed.meta.changes) return page('Sign-in already completed', ['You can close this page.']);
-  return Response.redirect(row.redirect_uri + '?' + new URLSearchParams({ code, iss: issuer(request), ...(row.state ? { state: row.state } : {}) }), 302);
+  return redirectTo(row.redirect_uri + '?' + new URLSearchParams({ code, iss: issuer(request), ...(row.state ? { state: row.state } : {}) }));
 }
 
 const TOKEN_COLUMNS = 'INSERT INTO oauth_tokens (hash, kind, client_id, grant_id, created_at, expires_at) ';
