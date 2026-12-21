@@ -1,58 +1,63 @@
 # Bridge / Capy
 
-**001 · Coyote Bridge** · [Bridge / Devin](https://github.com/withcoyote/devin-mcp-bridge)
+See also [Bridge / Devin](https://github.com/withcoyote/devin-mcp-bridge).
 
-Read Capy conversations, reply to a Captain and hand off work from ChatGPT or another compatible assistant. You host the MCP connector on Cloudflare.
+Bridge / Capy is an MCP connector that lets ChatGPT, or another MCP client you allow, work with Capy: read Captain conversations, reply in a thread and hand off work. You run it yourself as a Cloudflare Worker with a D1 database.
 
 ![ChatGPT and opt-in Claude connect through a self-hosted MCP bridge to Capy projects, issues and captain threads. Other clients are unverified; Dot notifications are experimental.](docs/images/overview.svg)
 
-## Work with a Captain
+## What you can ask
 
-| Goal | Try asking |
+| Goal | Example |
 | --- | --- |
 | Catch up | “Read the Mobile Captain’s conversation. Who’s waiting on me, and what do they need?” |
 | Reply in the same thread | “Draft a reply with the agreed release date. Let me review it before sending.” |
 | Start a crew thread | “Prepare a test run for the Mobile Captain’s crew. List available docks and show me the brief before starting.” |
+| Review agent work | “Evaluate my captain’s last 20 tasks. Which outcomes were actually verified, what keeps going wrong, and what small changes should we test? Read-only.” |
 
-A new crew thread reports back to its Captain. Capy chooses where it runs by default. [Enable machine selection](INSTALL.md#choosing-where-work-runs) to specify a dock, pool or known paired device.
+A new crew thread reports back to its Captain. Capy picks where it runs unless you [enable machine selection](INSTALL.md#choosing-where-work-runs), which lets you name a dock, pool or known paired device.
 
-You can also [review issues and thread notes, get a second opinion or check progress](docs/guide-run-captains-from-chatgpt.md). A personal Dot can use its own Capy account. Experimental event notifications are off by default.
-
-## Evaluate and improve your agents
-
-> Evaluate my captain’s last 20 tasks. Which outcomes were actually verified, what keeps going wrong, and what small changes should we test? Read-only.
-
-The [agent evaluation workflow](docs/agent-evals.md) compares outcomes against evidence and includes an optional offline tool for summarizing matched tests.
+More examples are in the [Captain guide](docs/guide-run-captains-from-chatgpt.md) (issues, thread notes, second opinions, progress checks) and the [agent evaluation workflow](docs/agent-evals.md), which compares outcomes against evidence and has an optional offline tool for summarizing matched tests. A personal Dot can use its own Capy account. Event notifications are experimental and off by default.
 
 ## Quickstart
 
-Build and verify locally with Node.js 22.13+ and the pinned API description. Hosting also requires a Cloudflare account, a Capy API key and a compatible remote MCP client.
+You need Node.js 22.13 or newer. Hosting also needs a Cloudflare account, a Capy API key and a remote MCP client.
 
 ```sh
 npm ci --ignore-scripts
 npm run verify -- --fetch
 ```
 
-This checks the source manifest, contract, tests and built Worker on the machine running the command. No GitHub Actions runner is required. Use `npm run verify -- --openapi /private/reviewed.json` for a retained local copy, or `npm run verify` once the contract exists. Stop if the API description differs from the [pinned version](contracts/PROVENANCE.md).
+`verify` checks the source manifest, the API contract, the tests and the built Worker on your machine. No CI runner is involved. With a copy of the API description you already reviewed, run `npm run verify -- --openapi /private/reviewed.json`; once the contract is generated, `npm run verify` is enough. Stop if the API description differs from the [pinned version](contracts/PROVENANCE.md).
 
-Follow [INSTALL.md](INSTALL.md) for Worker, D1, Access approval and client configuration. Start with its default settings for reading, replying and handing work to a Captain. Enable machine selection or notifications only when that workflow needs them.
+Then follow [INSTALL.md](INSTALL.md) to create the Worker, the D1 database, the Cloudflare Access application and the client connection. The default settings cover reading, replying and handing work to a Captain. Turn on machine selection or notifications only if you need them.
 
-## For agents
+## Owner pages
 
-Start with [AGENTS.md](AGENTS.md). [Optional skills](skills/README.md) guide reviews, handoffs, progress checks and evaluations. They grant no additional permissions.
+Three pages sit behind your Cloudflare Access login and admit only `OWNER_EMAIL`:
+
+- `/approve`: approve or revoke a connection and choose which profile it uses.
+- `/owner/logs`: profile health, uncertain or stuck writes, and a filterable log of wakes, scans, Capy errors and pauses, sign-ins and revokes.
+- `/owner-recovery`: resolve uncertain writes and paused owners, when ownership is on.
 
 ## Permissions
 
-Approved clients can read **and write** in every project accessible to the installed Capy key, including starting or interrupting work. Use a restricted key and approve consequential writes. Ordinary chats do not wake automatically.
+An approved client can read **and write** in every project the installed Capy key can reach, including starting and interrupting work. Use a key limited to the projects you need, and review consequential writes before they are sent. Ordinary chats do not wake on their own.
 
 ## Compatibility
 
-ChatGPT is enabled by default. A reviewed public build has served live reads through an existing approved ChatGPT connection. Claude is opt-in; the v0.1.0 hosted test covered its sign-in without a Capy key. Current approval flows are tested locally with both clients. Other clients are untested. See the verification record for the exact revisions and limits.
+ChatGPT is enabled by default. A reviewed public build has served live reads through an approved ChatGPT connection. Claude is opt-in; the v0.1.0 hosted test covered its sign-in without a Capy key. The current approval flow is tested locally with both clients. Other clients are untested. The [verification record](docs/VERIFICATION.md) lists the exact revisions and limits.
 
-[Capy 0.12 compatibility](docs/COMPATIBILITY.md) · [Verification](docs/VERIFICATION.md) · [Security](SECURITY.md) · [Privacy](PRIVACY-NOTICE-TEMPLATE.md) · [Acceptable use](ACCEPTABLE-USE.md) · [Contributing](CONTRIBUTING.md) · [Recovery](docs/RECOVERY.md)
+## For agents
+
+Start with [AGENTS.md](AGENTS.md). The [optional skills](skills/README.md) cover reviews, handoffs, progress checks and evaluations. They grant no extra permissions.
+
+## More
+
+[Capy 0.12 compatibility](docs/COMPATIBILITY.md) · [Security](SECURITY.md) · [Recovery](docs/RECOVERY.md) · [Privacy](PRIVACY-NOTICE-TEMPLATE.md) · [Acceptable use](ACCEPTABLE-USE.md) · [Contributing](CONTRIBUTING.md)
 
 [MIT license for original code](LICENSE) · [Dependency notices](THIRD-PARTY-NOTICES.md) · [API provenance](contracts/PROVENANCE.md)
 
-This independent community project has no affiliation with or endorsement from Capy, OpenAI, Anthropic or Cloudflare.
+This is an independent community project. It is not affiliated with or endorsed by Capy, OpenAI, Anthropic or Cloudflare.
 
 Made by Miles Dahmann · [Coyote Labs](https://withcoyote.com)
