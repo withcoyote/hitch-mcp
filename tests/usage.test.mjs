@@ -264,6 +264,15 @@ test('fleet balance preserves negative credit and actual period but exposes no p
   assert.equal(w.sent[0].url.search, '');
 });
 
+test('a failed balance read reports the balance counters, not the series ones that point back to it', async t => {
+  const w = setup(t, undefined, () => new Response('down', { status: 503 }));
+  const data = (await w.call('capy_usage_balance', {})).structuredContent;
+  assert.equal(data.error.code, 'usage_upstream_http_error');
+  assert.deepEqual(Object.keys(data.unknownCounters).sort(),
+    ['connectedModelSubscriptionAllowance', 'connectedModelSubscriptionRemaining', 'reason', 'reservedResources']);
+  assert.doesNotMatch(data.unknownCounters.reason, /capy_usage_balance/);
+});
+
 test('unlimited or absent credit never becomes an unlimited compute or model allowance', async t => {
   const w = setup(t, undefined, () => Response.json({ ...balance(), remainingDollars: null, unlimited: true, periodStart: null, periodEnd: null }));
   const data = (await w.call('capy_usage_balance', {})).structuredContent;

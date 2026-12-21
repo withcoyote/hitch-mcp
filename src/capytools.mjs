@@ -162,7 +162,7 @@ function modelCatalog(data) {
   if (!Array.isArray(data.items) || !data.items.every(isModel)) return null;
   const source = data.default?.source;
   return { items: data.items.map(({ id, name, route, reasoningModes, fast, pro, ultrafast }) =>
-    ({ id, name, paidBy: PAID_BY[route] ?? 'unknown', reasoningModes: reasoningModes.filter(mode => REASONING_MODES.includes(mode)), modes: { fast, pro, ultrafast } })),
+    ({ id, name, paidBy: Object.hasOwn(PAID_BY, route) ? PAID_BY[route] : 'unknown', reasoningModes: reasoningModes.filter(mode => REASONING_MODES.includes(mode)), modes: { fast, pro, ultrafast } })),
   default: typeof data.default?.modelId === 'string'
     ? { modelId: data.default.modelId, source: DEFAULT_SOURCES.includes(source) ? source : null } : null };
 }

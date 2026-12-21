@@ -25,8 +25,8 @@ const unknownCounters = kind => kind === 'balance' ? { connectedModelSubscriptio
   connectedModelSubscriptionRemaining: null, reservedResources: null,
   reason: 'Usage windows report dollars and tokens only, and are not converted into included allowances. Included machine minutes and review credits come from capy_usage_balance, which needs fleet scope. ' + SUBSCRIPTIONS };
 const response = data => ({ content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data });
-const failure = (code, details = {}) => ({ ...response({ error: { code, ...details }, usageAvailable: false,
-  advisoryOnly: true, unknownCounters: unknownCounters() }), isError: true });
+const failure = (code, details = {}, kind) => ({ ...response({ error: { code, ...details }, usageAvailable: false,
+  advisoryOnly: true, unknownCounters: unknownCounters(kind) }), isError: true });
 class Refused extends Error {
   constructor(code, details = {}) { super(code); this.code = code; this.details = details; }
 }
@@ -372,7 +372,7 @@ async function run(env, args, grant, kind) {
     await liveGrant(env, context, signal);
     return response({ ...structuredClone(data), freshness: { cached: false, maxCacheAgeSeconds: USAGE_LIMITS.cacheMs / 1000 } });
   } catch (error) {
-    return error instanceof Refused ? failure(error.code, error.details) : failure('usage_unavailable');
+    return error instanceof Refused ? failure(error.code, error.details, kind) : failure('usage_unavailable', {}, kind);
   }
 }
 

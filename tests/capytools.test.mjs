@@ -118,6 +118,9 @@ test('the model catalog names who pays for each route and keeps unknown routes a
   assert.deepEqual(items[3].reasoningModes, []);
   assert.deepEqual(items[3].modes, { fast: true, pro: true, ultrafast: false });
   assert.deepEqual(fallback, { modelId: 'a', source: null });
+  w.answer = () => Response.json({ items: ['toString', 'constructor', '__proto__', 'hasOwnProperty'].map(route => model(route, route)), default: null });
+  const inherited = (await w.tool('capy_models_list', {})).result.structuredContent;
+  assert.deepEqual(inherited.items.map(item => item.paidBy), Array(4).fill('unknown'), 'a route named like an Object property is unknown');
 });
 
 test('dock discovery is opt-in and returns only placement metadata', async t => {
