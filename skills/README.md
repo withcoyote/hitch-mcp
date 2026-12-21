@@ -32,8 +32,6 @@ Then ask in your own words, for example:
 
 > Turn these evaluation findings into a small regression test and proposed workflow improvement.
 
-See the [evaluation guide](../docs/agent-evals.md) for the optional dependency-free offline reducer and synthetic demo.
-
 ## What to expect
 
 - The skills read by default, so you can ask for research or a second opinion first. Any write or new Capy work is optional, drafted and shown first, and sent only after you confirm the exact text.

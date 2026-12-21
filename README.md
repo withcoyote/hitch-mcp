@@ -64,7 +64,7 @@ ChatGPT is admitted by default and Claude is opt-in. Other clients are untested.
 
 - [Install](INSTALL.md): the full setup, every setting, several profiles, Claude and other clients, wakes.
 - [Operate](docs/operations.md): owner pages, health, problems, upgrades, rollback.
-- [Use](docs/guide.md): workflows for Captains and notes on the tools. There are optional [skills](skills/README.md) and an [agent evaluation workflow](docs/agent-evals.md).
+- [Use](docs/guide.md): workflows for Captains and notes on the tools. There are optional [skills](skills/README.md).
 - [Security](SECURITY.md) · [Privacy notice template](PRIVACY-NOTICE-TEMPLATE.md) · [Acceptable use](ACCEPTABLE-USE.md)
 - [Contributing](CONTRIBUTING.md) · [For agents](AGENTS.md)
 - [MIT license for original code](LICENSE) · [Dependency notices](THIRD-PARTY-NOTICES.md) · [API provenance](contracts/PROVENANCE.md)

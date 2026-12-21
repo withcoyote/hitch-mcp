@@ -31,10 +31,4 @@ test('every tool script still runs when started through a symbolic link', t => {
   const audit = run('tools/contract-audit/audit.mjs');
   assert.equal(audit.status, 2);
   assert.match(audit.stderr, /^Usage: node audit\.mjs/);
-  const evaluation = run('tools/agent-evals/eval.mjs');
-  assert.equal(evaluation.status, 1);
-  assert.match(evaluation.stderr, /^Invalid eval input: usage:/);
-  const demo = run('tools/agent-evals/demo.mjs');
-  assert.equal(demo.status, 0, demo.stderr);
-  assert.ok(JSON.parse(demo.stdout).report);
 });

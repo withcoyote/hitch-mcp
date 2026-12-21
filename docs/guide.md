@@ -87,7 +87,7 @@ The assistant can ask `capy_issues_list` for `order: "updated"` and `direction: 
 
 > Evaluate up to 20 recent tasks in my named captain’s project. Which objectives are verified, blocked or unverified? Show evidence and propose at most three experiments. Read-only.
 
-Use [capy-agent-evals](../skills/capy-agent-evals/SKILL.md) for bounded sampling and an explicit rubric, and [capy-learning-loop](../skills/capy-learning-loop/SKILL.md) for reviewed, reversible improvements. A task marked done is not necessarily successful. A historical review is not a causal model comparison. The [evaluation guide](agent-evals.md) covers the optional offline reducer, paired comparison, judge calibration and a synthetic demo. New work and writes still require explicit approval.
+Use [capy-agent-evals](../skills/capy-agent-evals/SKILL.md) for bounded sampling and an explicit rubric, and [capy-learning-loop](../skills/capy-learning-loop/SKILL.md) for reviewed, reversible improvements. A task marked done is not necessarily successful. A historical review is not a causal model comparison. New work and writes still require explicit approval.
 
 ## Tool notes
 
