@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { environment } from './d1.mjs';
 import { call, CALLBACK, expectedSignature, fakeChatGPT, rpc, SECRET, tokens } from './helpers.mjs';
 import { tick } from '../src/events.mjs';
-import { queue } from '../src/deliveries.mjs';
+import { deliver, queue } from '../src/deliveries.mjs';
 
 const NAME = 'capy.issue.activity', ARGS = { target: 'kiwi', scope: ['capy:accessible-projects'] };
 const subscription = (overrides = {}) => ({ name: NAME, arguments: ARGS, delivery: { mode: 'webhook', url: CALLBACK, secret: SECRET }, ...overrides });
@@ -254,6 +254,23 @@ test('unsubscribing after expiry cleanup removed the row still cancels its waiti
   assert.equal((await rpc(env, access, 'events/subscribe', subscription())).body.result.id, id);
   await tick(env, Date.now() + 60_000);
   assert.equal(events(seen).length, 0);
+});
+
+test('a wake held by a narrowed callback host ages out after a day even while its subscription stays live', async t => {
+  const { env, access } = await connected(), seen = fakeChatGPT(t);
+  const { id } = (await rpc(env, access, 'events/subscribe', subscription())).body.result;
+  const now = Date.now(), later = now + 25 * 60 * 60_000;
+  env.DB.raw.prepare('UPDATE subscriptions SET expires_at = ?').run(later + 60 * 60_000);
+  env.DB.raw.prepare('UPDATE oauth_tokens SET expires_at = ?').run(later + 60 * 60_000);
+  await queued(env, id, 'evt_held', now);
+  env.CALLBACK_HOSTS = 'hooks.example.com';
+  await deliver(env, () => now + 60_000);
+  assert.deepEqual(delivery(env, 'evt_held'), { state: 'pending', status: null, attempts: 0 });
+  await deliver(env, () => later);
+  env.CALLBACK_HOSTS = 'connectors.api.openai.com';
+  await deliver(env, () => later);
+  assert.equal(events(seen).length, 0);
+  assert.equal(delivery(env, 'evt_held').state, 'cancelled');
 });
 
 test('an event whose subscription is gone is cancelled without calling out', async t => {

@@ -2,7 +2,7 @@
 // It does not turn a Capy reply into a completed queue job or transfer responsibility.
 import { capy, CapyError } from './capy.mjs';
 import { canonical, open, randomToken, sha256hex } from './crypto.mjs';
-import { signedHeaders } from './deliveries.mjs';
+import { projectScope, signedHeaders } from './deliveries.mjs';
 import { authenticateCrewWorker } from './crew.mjs';
 import { identityEnabled, identityId, projectAllowed } from './identities.mjs';
 import { isBridgeAuthored } from './bridge-authors.mjs';
@@ -136,8 +136,9 @@ export async function deliverWorkFeedback(env, maintenance = {}) {
   if (!enabled(env)) return 0;
   await (maintenance.feedback ??= cleanupFeedback(env, Date.now())
     .catch(() => console.error(JSON.stringify({ event: 'feedback_cleanup_failed' }))));
-  const now = Date.now(), identity = identityId(env);
-  // The backfill budget belongs to this identity and namespace.
+  const now = Date.now(), identity = identityId(env), project = projectScope(env, 'n.project_id');
+  // The backfill budget belongs to this identity and namespace. Rows held by a narrowed project list are left out
+  // before the per-run limit, so they cannot crowd out feedback that may be sent.
   const [, { results: due }] = await env.DB.batch([
     sql(env, `INSERT OR IGNORE INTO work_feedback_deliveries (notification_id,sub_id,state,next_at,created_at,updated_at)
       SELECT n.id,s.id,'pending',?,?,? FROM work_feedback_notifications n JOIN crew_subscriptions s
@@ -146,11 +147,11 @@ export async function deliverWorkFeedback(env, maintenance = {}) {
       ORDER BY n.created_at LIMIT 64`, now, now, now, identity, env.OWNERSHIP_NAMESPACE, now, now - DAY),
     sql(env, `SELECT d.notification_id,d.sub_id ${recipientRows}
       WHERE d.state='pending' AND d.next_at<=? AND d.created_at>? AND n.created_at>?
-        AND n.identity_id=? AND n.namespace=? AND ${liveRecipient}
+        AND n.identity_id=? AND n.namespace=? AND ${liveRecipient} AND ${project.sql}
         AND d.sub_id NOT IN (SELECT sub_id FROM work_feedback_deliveries WHERE last_attempt_at>?
           GROUP BY sub_id HAVING SUM(attempts)>=24)
       ORDER BY d.created_at LIMIT 12`,
-    now, now - DAY, now - DAY, identity, env.OWNERSHIP_NAMESPACE, now, now, now, now - HOUR),
+    now, now - DAY, now - DAY, identity, env.OWNERSHIP_NAMESPACE, now, now, now, ...project.values, now - HOUR),
   ]);
   let sent = 0;
   for (const item of due) {
@@ -189,7 +190,7 @@ export async function deliverWorkFeedback(env, maintenance = {}) {
           status = response.status; await response.body?.cancel();
         } else state = 'pending';
       } catch (error) { state = !attempted && error instanceof CapyError && [403, 404].includes(error.status) ? 'cancelled' : 'pending'; }
-    } else if (!snapshot) state = 'pending'; // Wait for a lapsed subscription to renew; never choose another recipient.
+    } else state = 'pending'; // Wait for a lapsed subscription to renew or for policy to admit it again; never choose another recipient. It ages out after a day.
     if (attempted) state = status >= 200 && status < 300 ? 'delivered'
       : status != null && status < 500 && ![408, 429].includes(status) ? 'refused'
         : RETRIES[attempts - 1] ? 'pending' : 'failed';

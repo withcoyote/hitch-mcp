@@ -7,7 +7,7 @@ import { deliverWorkFeedback, tickWorkFeedback } from '../src/work-feedback.mjs'
 import { SECRET, expectedSignature } from './helpers.mjs';
 import { position } from '../src/threads.mjs';
 import worker from '../src/worker.mjs';
-import { identityEnabled } from '../src/identities.mjs';
+import { identityEnabled, resolveIdentityEnvironment } from '../src/identities.mjs';
 
 const proof = worker => ({ worker_id: worker.worker_id, worker_token: worker.worker_token });
 const subscribe = (conn, worker, suffix) => subscribeCrew(conn.resolved, conn.grant, { name: CREW_EVENT, arguments: proof(worker),
@@ -417,4 +417,39 @@ test('a bounded issue history larger than 200 comments stays quiet after inbox r
   await tickWorkFeedback(conn.resolved);
   assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM work_feedback_notifications').first()).n, 0);
   assert.equal(f.callbacks.filter(x => x.body.name === CREW_EVENT).length, before);
+});
+
+test('a narrowed callback host holds crew and owner wakes without an attempt, and they are sent once it is restored', async t => {
+  const { env, f, conn, a, b } = await setup(t);
+  const queued = await conn.tool('bridge_task_enqueue', { ...proof(a), target_worker_id: b.worker_id, request_id: 'host-narrowed', prompt: 'Do the thing.' });
+  assert.equal(queued.isError, undefined);
+  conn.resolved.CALLBACK_HOSTS = 'hooks.example.com';
+  await tickCrew(conn.resolved);
+  await tickWorkFeedback(conn.resolved);
+  const rows = () => env.DB.raw.prepare(`SELECT 'crew' AS kind, state, attempts FROM crew_deliveries
+    UNION ALL SELECT 'feedback', state, attempts FROM work_feedback_deliveries ORDER BY 1`).all().map(r => ({ ...r }));
+  assert.deepEqual(rows(), [{ kind: 'crew', state: 'pending', attempts: 0 }, { kind: 'feedback', state: 'pending', attempts: 0 }]);
+  assert.equal(f.callbacks.filter(c => c.body.name === CREW_EVENT).length, 0);
+  conn.resolved.CALLBACK_HOSTS = 'connectors.api.openai.com';
+  const later = Date.now() + 61_000;
+  t.mock.method(Date, 'now', () => later);
+  await tickCrew(conn.resolved);
+  await tickWorkFeedback(conn.resolved);
+  assert.deepEqual(rows(), [{ kind: 'crew', state: 'delivered', attempts: 1 }, { kind: 'feedback', state: 'delivered', attempts: 1 }]);
+  assert.deepEqual(f.callbacks.filter(c => c.body.name === CREW_EVENT).map(c => c.body.data.kind).sort(), ['task_available', 'work_feedback']);
+});
+
+test('owner feedback outside a narrowed project list is held, not cancelled', async t => {
+  const { env, f, conn } = await setup(t);
+  await tickWorkFeedback(conn.resolved);
+  assert.equal(f.callbacks.filter(c => c.body.name === CREW_EVENT).length, 1);
+  env.DB.raw.prepare("UPDATE work_feedback_deliveries SET state='pending', attempts=0, next_at=0").run();
+  const registry = JSON.parse(env.BRIDGE_IDENTITIES_JSON);
+  registry.tundra_crew.project_ids = ['project_lagoon'];
+  env.BRIDGE_IDENTITIES_JSON = JSON.stringify(registry);
+  const narrowed = await resolveIdentityEnvironment(env, conn.grant);
+  assert.deepEqual(narrowed.CAPY_PROJECT_IDS, ['project_lagoon']);
+  await tickWorkFeedback(narrowed);
+  assert.deepEqual({ ...env.DB.raw.prepare('SELECT state, attempts FROM work_feedback_deliveries').get() }, { state: 'pending', attempts: 0 });
+  assert.equal(f.callbacks.filter(c => c.body.name === CREW_EVENT).length, 1);
 });

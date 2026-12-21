@@ -9,7 +9,7 @@ const CALLBACK_MS = 10_000, STUCK_MS = 2 * 60_000, WAKES_PER_HOUR = 12, PER_RUN 
 // establish permission: expiration and a revoked OAuth grant stop delivery even
 // when the scheduled cleanup has not run. Renewal can make a held row due again.
 // Current callback and client policy is enforced before admission and dispatch.
-// A removed or disabled destination stays pending without spending an attempt;
+// A removed or disabled destination or project stays pending without spending an attempt, for a day at most;
 // unsubscribe or grant revocation also stops delivery through the live SQL fence.
 const SUBSCRIBED = `EXISTS (SELECT 1 FROM subscriptions s WHERE s.id = deliveries.sub
   AND s.identity_id = deliveries.identity_id AND s.expires_at > ?
@@ -118,7 +118,8 @@ export function queue(env, event, source, subs, now, lease, watch = null) {
 // just deferred is not sent early. No answer, a timeout, 408, 429 and 5xx are retried; any other refusal is
 // final. A wake is a prompt to re-read the source, so a retry after an answer that was lost may wake the task
 // twice rather than not at all. A wake whose subscription ran out is kept, unsent and with no attempt used, for
-// the task to subscribe again, and dropped after a day; unsubscribing cancels what was waiting at once.
+// the task to subscribe again, and any wake still waiting after a day is dropped, whether its subscription lapsed or
+// a narrowed callback or project policy held it; unsubscribing cancels what was waiting at once.
 // A wake whose watch has been removed is cancelled instead of sent. Decryption
 // and signing happen BEFORE the final database fence. That fence checks the
 // current subscription, expiry, live OAuth grant, watch, claim and signing-key
@@ -141,8 +142,8 @@ export async function deliver(env, clock) {
   await env.DB.prepare("UPDATE deliveries SET state = 'pending', claim = NULL, updated_at = ? WHERE identity_id = ? AND state = 'sending' AND updated_at <= ?").bind(start, identity, start - STUCK_MS).run();
   await env.DB.prepare("UPDATE deliveries SET state = 'cancelled', claim = NULL, updated_at = ? WHERE identity_id = ? AND state = 'pending' AND NOT " + STANDING).bind(clock(), identity).run();
   const expireAt = clock();
-  await env.DB.prepare("UPDATE deliveries SET state = 'cancelled', updated_at = ? WHERE identity_id = ? AND state = 'pending' AND created_at <= ? AND NOT " + SUBSCRIBED)
-    .bind(expireAt, identity, expireAt - HOLD_MS, expireAt, expireAt).run();
+  await env.DB.prepare("UPDATE deliveries SET state = 'cancelled', updated_at = ? WHERE identity_id = ? AND state = 'pending' AND created_at <= ?")
+    .bind(expireAt, identity, expireAt - HOLD_MS).run();
   const destination = await destinationScope(env, identity, clock());
   const dueAt = clock();
   const free = unowned(env, STORED_KIND, 'deliveries.source'), project = projectScope(env, STORED_PROJECT);

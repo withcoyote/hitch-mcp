@@ -202,9 +202,10 @@ export async function deliverCrew(env, clock = () => Date.now(), maintenance = {
     const snapshot = await statement(env, `SELECT s.*, n.job_id, n.kind, n.created_at AS event_at FROM crew_subscriptions s
       JOIN crew_notifications n ON n.worker_id = s.worker_id AND n.grant_id = s.grant_id WHERE s.id = ? AND n.id = ?`, item.sub_id, item.notification_id).first();
     let attempted = false, registeredAttempt = false, attempts = claimed.attempts, state = 'cancelled', status = null;
-    if (snapshot) {
+    // A callback host the current policy leaves out is held like a legacy wake: no attempt, and it ages out after a day.
+    if (snapshot && !permittedCallback(snapshot.callback, env)) state = 'pending';
+    else if (snapshot) {
       try {
-        destination(snapshot.callback, env);
         const secret = await open(snapshot.secret, env.SUBSCRIPTION_ENCRYPTION_KEY, item.sub_id);
         const body = JSON.stringify({ eventId: item.notification_id, name: CREW_EVENT, timestamp: new Date(snapshot.event_at).toISOString(),
           data: { worker_id: snapshot.worker_id, job_id: snapshot.job_id, kind: snapshot.kind, authority: 'notification_only_recheck_user_authorization' } });
