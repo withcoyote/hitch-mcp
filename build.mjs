@@ -1,4 +1,5 @@
 import { build } from 'esbuild';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { ContractError, verify } from './tools/contract/generate.mjs';
 
@@ -8,6 +9,8 @@ try { verify(); } catch (e) {
   console.error('contract: ' + e.message);
   process.exit(1);
 }
+const { capyOperation, capyTools } = await import(new URL('./src/capytools.mjs', import.meta.url).href);
+const usedOperations = new Set(capyTools.map(tool => capyOperation(tool.name)));
 
 // Zod registers its English messages itself and nothing here selects another language, so the other locales
 // z.locales and z.core.locales re-export are left out of the bundle (about a third of it). Both keep en.
@@ -20,8 +23,22 @@ const englishOnly = {
   },
 };
 
+// The Worker builds its tools from only some of the contract's operations. Bundling just those rows keeps the
+// generated Worker under its size limit; the complete generated contract stays on disk for tests and audits.
+const usedContract = {
+  name: 'used-contract',
+  setup(b) {
+    b.onLoad({ filter: /[\\/]contracts[\\/]contract\.json$/ }, args => {
+      const contract = JSON.parse(readFileSync(args.path, 'utf8'));
+      const operations = contract.operations.filter(op => usedOperations.has(op.operation_id));
+      if (operations.length !== usedOperations.size) throw new Error('The contract is missing an operation the Worker reads.');
+      return { contents: JSON.stringify({ ...contract, operations }), loader: 'json' };
+    });
+  },
+};
+
 await build({
-  plugins: [englishOnly],
+  plugins: [englishOnly, usedContract],
   entryPoints: ['src/worker.mjs'],
   outdir: 'dist',
   bundle: true,
