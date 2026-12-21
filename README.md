@@ -4,67 +4,72 @@
 
 **MCP gives an assistant a plug. Hitch gives it a seat.**
 
-Hitch is an MCP connector that lets ChatGPT, or another MCP client you allow, work with Capy: read Captain conversations, reply in a thread and hand off work. You run it yourself as a Cloudflare Worker with a D1 database.
+Hitch lets ChatGPT, Claude or another MCP client you allow work in [Capy](https://capy.ai): read a Captain's conversation, reply in its thread and hand off work. You run it yourself as one Cloudflare Worker with a D1 database.
+
+> Read the Mobile Captain’s conversation. Who’s waiting on me, and what do they need?
+
+## What it does
+
+- **Gives each assistant its own seat.** Each one connects as a profile with a name, its own Capy API key and a project list. One Worker serves up to eight profiles, and a profile's thread messages carry its label, such as `[Wren · assistant]`.
+- **Keeps the owner in charge.** Every sign-in waits until you approve its pairing code on a page behind Cloudflare Access and choose its profile. You see every live connection and can revoke any of them.
+- **Can wake an assistant when work arrives.** Hitch scans Capy once a minute and sends a signed wake when an issue the profile is involved in changes, or when it is tagged in a watched thread. This is off by default and experimental.
+
+## Quick start
+
+You need Node.js 22.13 or newer, a Cloudflare account, a Capy API key and ChatGPT. Examples use `hitch.example` as your Worker's address.
+
+1. **Build and check it.**
+
+   ```sh
+   git clone https://github.com/withcoyote/hitch.git hitch && cd hitch
+   npm ci --ignore-scripts
+   npm run verify -- --fetch
+   ```
+
+2. **Create the configuration and the database.** Answer no when Wrangler offers to edit your configuration. Put the printed `database_id`, the database name `hitch`, your Worker's name, `TARGET` and `ACTOR_ID` in `wrangler.jsonc` yourself, then run the last command.
+
+   ```sh
+   cp wrangler.example.jsonc wrangler.jsonc
+   npx wrangler@4.172.1 login
+   npx wrangler@4.172.1 d1 create hitch
+   npx wrangler@4.172.1 d1 execute hitch --remote --file=schema.sql
+   ```
+
+3. **Put the owner pages behind Cloudflare Access.** Create one Access application for `/approve`, `/owner/logs` and `/owner-recovery`, with one policy that allows only your email. Set `ACCESS_AUD`, `ACCESS_TEAM_DOMAIN` and `OWNER_EMAIL` in `wrangler.jsonc`.
+
+4. **Set the secrets and deploy.** The second secret is the output of `openssl rand -base64 32`.
+
+   ```sh
+   npx wrangler@4.172.1 secret put CAPY_API_KEY
+   npx wrangler@4.172.1 secret put SUBSCRIPTION_ENCRYPTION_KEY
+   npx wrangler@4.172.1 deploy
+   curl -sS https://hitch.example/health
+   ```
+
+5. **Connect ChatGPT.** Add a connector at `https://hitch.example/mcp`. The sign-in page shows a pairing code. Press **I'm the owner, review and approve**, check the details and approve. Then ask the assistant to list your Capy projects.
+
+[INSTALL.md](INSTALL.md) has every step in full, including the privacy notice to publish before you connect anyone.
 
 | Review a sign-in | Connections | Approved | Logs |
 |---|---|---|---|
 | <img src="docs/images/approve.png" alt="The owner page asks “Approve ChatGPT?” and shows the app, its connector, when the sign-in started and the profile it will connect as." width="200"> | <img src="docs/images/connections.png" alt="The connections page. A bird, a robot and a frog ride the capybara, one for each live connection, and each connection in the list has a Revoke button." width="200"> | <img src="docs/images/approved.png" alt="The page says “Approved. This connection uses Moss.” The newest rider, the frog, sits on the capybara’s back with the other two." width="200"> | <img src="docs/images/logs.png" alt="The Logs page lists the profiles Wren, Bolt and Moss, each with its last run and an “ok” mark." width="200"> |
 
-See also [Bridge / Devin](https://github.com/withcoyote/devin-mcp-bridge).
-
-![ChatGPT and opt-in Claude connect through a self-hosted MCP bridge to Capy projects, issues and captain threads. Other clients are unverified; Dot notifications are experimental.](docs/images/overview.svg)
-
-## What you can ask
-
-| Goal | Example |
-| --- | --- |
-| Catch up | “Read the Mobile Captain’s conversation. Who’s waiting on me, and what do they need?” |
-| Reply in the same thread | “Draft a reply with the agreed release date. Let me review it before sending.” |
-| Start a crew thread | “Prepare a test run for the Mobile Captain’s crew. List available docks and show me the brief before starting.” |
-| Review agent work | “Evaluate my captain’s last 20 tasks. Which outcomes were actually verified, what keeps going wrong, and what small changes should we test? Read-only.” |
-
-A new crew thread reports back to its Captain. Capy picks where it runs unless you [enable machine selection](INSTALL.md#choosing-where-work-runs), which lets you name a dock, pool or known paired device.
-
-More examples are in the [Captain guide](docs/guide-run-captains-from-chatgpt.md) (issues, thread notes, second opinions, progress checks) and the [agent evaluation workflow](docs/agent-evals.md), which compares outcomes against evidence and has an optional offline tool for summarizing matched tests. A personal Dot can use its own Capy account. Event notifications are experimental and off by default.
-
-## Quickstart
-
-You need Node.js 22.13 or newer. Hosting also needs a Cloudflare account, a Capy API key and a remote MCP client.
-
-```sh
-npm ci --ignore-scripts
-npm run verify -- --fetch
-```
-
-`verify` checks the source manifest, the API contract, the tests and the built Worker on your machine. No CI runner is involved. With a copy of the API description you already reviewed, run `npm run verify -- --openapi /private/reviewed.json`; once the contract is generated, `npm run verify` is enough. Stop if the API description differs from the [pinned version](contracts/PROVENANCE.md).
-
-Then follow [INSTALL.md](INSTALL.md) to create the Worker, the D1 database, the Cloudflare Access application and the client connection. The default settings cover reading, replying and handing work to a Captain. Turn on machine selection or notifications only if you need them.
-
-## Owner pages
-
-Three pages sit behind your Cloudflare Access login and admit only `OWNER_EMAIL`:
-
-- `/approve`: approve or revoke a connection and choose which profile it uses.
-- `/owner/logs`: profile health, uncertain or stuck writes, and a filterable log of wakes, scans, Capy errors and pauses, sign-ins and revokes.
-- `/owner-recovery`: resolve uncertain writes and paused owners, when ownership is on.
-
 ## Permissions
 
-An approved client can read **and write** in every project the installed Capy key can reach, including starting and interrupting work. Use a key limited to the projects you need, and review consequential writes before they are sent. Ordinary chats do not wake on their own.
+An approved connection can read **and write** in every project its profile's Capy key can reach, including starting and interrupting work. Use a key limited to the projects you need, or give the profile a project list. Review consequential writes before they are sent. Ordinary chats do not wake on their own.
 
-## Compatibility
+ChatGPT is admitted by default and Claude is opt-in. Other clients are untested. [What has been verified](docs/operations.md#what-has-been-verified) lists what was checked on a live deployment and what was not.
 
-ChatGPT is enabled by default. A reviewed public build has served live reads through an approved ChatGPT connection. Claude is opt-in; the v0.1.0 hosted test covered its sign-in without a Capy key. The current approval flow is tested locally with both clients. Other clients are untested. The [verification record](docs/VERIFICATION.md) lists the exact revisions and limits.
+## Docs
 
-## For agents
+- [Install](INSTALL.md): the full setup, every setting, several profiles, Claude and other clients, wakes.
+- [Operate](docs/operations.md): owner pages, health, problems, upgrades, rollback.
+- [Use](docs/guide.md): workflows for Captains and notes on the tools. There are optional [skills](skills/README.md) and an [agent evaluation workflow](docs/agent-evals.md).
+- [Security](SECURITY.md) · [Privacy notice template](PRIVACY-NOTICE-TEMPLATE.md) · [Acceptable use](ACCEPTABLE-USE.md)
+- [Contributing](CONTRIBUTING.md) · [For agents](AGENTS.md)
+- [MIT license for original code](LICENSE) · [Dependency notices](THIRD-PARTY-NOTICES.md) · [API provenance](contracts/PROVENANCE.md)
 
-Start with [AGENTS.md](AGENTS.md). The [optional skills](skills/README.md) cover reviews, handoffs, progress checks and evaluations. They grant no extra permissions.
-
-## More
-
-[Capy 0.12 compatibility](docs/COMPATIBILITY.md) · [Security](SECURITY.md) · [Recovery](docs/RECOVERY.md) · [Privacy](PRIVACY-NOTICE-TEMPLATE.md) · [Acceptable use](ACCEPTABLE-USE.md) · [Contributing](CONTRIBUTING.md)
-
-[MIT license for original code](LICENSE) · [Dependency notices](THIRD-PARTY-NOTICES.md) · [API provenance](contracts/PROVENANCE.md)
+See also [Bridge / Devin](https://github.com/withcoyote/devin-mcp-bridge).
 
 This is an independent community project. It is not affiliated with or endorsed by Capy, OpenAI, Anthropic or Cloudflare.
 
