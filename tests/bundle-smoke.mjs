@@ -37,7 +37,11 @@ test('compiled Worker handles OAuth, ChatGPT JSON, Claude SSE and an idle schedu
     return body.result;
   }
 
-  const server = { name: 'capy-wake-bridge', version: pkg.version };
+  const server = { name: 'capy-wake-bridge', version: pkg.version, icons: [['/apple-touch-icon.png', '180x180'], ['/icon-192.png', '192x192'], ['/icon.png', '512x512']]
+    .map(([path, size]) => ({ src: ORIGIN + path, mimeType: 'image/png', sizes: [size] })) };
+  const icon = await request('/icon.png');
+  assert.equal(icon.status, 200);
+  assert.equal(icon.headers.get('Content-Type'), 'image/png');
   const discovery = await rpc(chat, 'server/discover');
   assert.deepEqual(discovery._meta['io.modelcontextprotocol/serverInfo'], server);
   assert.ok(discovery.capabilities.events);
