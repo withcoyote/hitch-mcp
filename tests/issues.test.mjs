@@ -288,6 +288,21 @@ test('an issue that cannot be read or has gone does not hold up the others', asy
   assert.equal((await w.status()).last_scan.result, 'ok');
 });
 
+test('issues whose comments are refused settle and wait for the ten-minute recheck instead of taking every read', async t => {
+  const w = await watching(t);
+  w.capy.issues = Array.from({ length: 9 }, (_, n) => mine(n + 1));
+  await w.subscribe();
+  await w.run(); await w.run();
+  w.capy.fail = url => /^\/api\/v1\/issues\/TST-[1-8]\/comments/.test(url.pathname) ? new Response(null, { status: 403 }) : null;
+  for (let n = 1; n <= 8; n++) w.touch('TST-' + n);
+  await w.run();
+  w.capy.comments['TST-9'] = [{ id: 'icm_quiet', author: user(PERSON), body: 'the listing did not change', createdAt: w.time(), editedAt: null }];
+  w.capy.calls.length = 0;
+  for (let n = 0; n < 12; n++) await w.run();
+  assert.deepEqual(w.changes(), [['TST-9', 'capy.issue.comment.created', 'comment', 'icm_quiet', PERSON]]);
+  assert.ok(w.capy.calls.filter(c => c === '/issues/TST-1/comments').length <= 2, 'an unreadable issue is read again on the recheck schedule');
+});
+
 test('a slow Capy cannot keep a scan running: the forty-second allowance covers the listing too', async t => {
   const w = await watching(t);
   w.capy.issues = Array.from({ length: 300 }, (_, n) => mine(n + 1));

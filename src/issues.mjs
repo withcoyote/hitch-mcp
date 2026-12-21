@@ -130,10 +130,11 @@ async function check(env, row, subs, now, held) {
   let found;
   try { found = await changesIn(env, row, now, held); }
   catch (e) {
-    // An issue that has gone or cannot be read must not hold up the others. Anything else stops the run.
+    // An issue that has gone or cannot be read must not hold up the others: an unreadable one waits for the
+    // ten-minute recheck like any settled issue. Anything else stops the run.
     if (!(e instanceof CapyError) || ![403, 404].includes(e.status)) throw e;
     if (e.status === 404) await env.DB.prepare('DELETE FROM issues WHERE identity_id = ? AND id = ? AND ' + HELD).bind(identity, row.id, held.lease, identity).run();
-    else await env.DB.prepare('UPDATE issues SET checked_at = ? WHERE identity_id = ? AND id = ? AND ' + HELD).bind(now, identity, row.id, held.lease, identity).run();
+    else await env.DB.prepare('UPDATE issues SET checked_at = ?, seen_updated_at = updated_at WHERE identity_id = ? AND id = ? AND ' + HELD).bind(now, identity, row.id, held.lease, identity).run();
     return 0;
   }
   const statements = [env.DB.prepare('UPDATE issues SET comments = ?, seen_assigned = ?, seen_mentioned = ?, seen_updated_at = ?, checked_at = ? WHERE identity_id = ? AND id = ? AND ' + HELD)
