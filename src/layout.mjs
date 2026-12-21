@@ -83,20 +83,19 @@ const RIDERS = {
   ] },
 };
 const riderKind = kind => Object.hasOwn(RIDERS, kind) ? kind : 'frog';
-// The mark beside the name and in the tab: an H whose two posts are tied by a red rope, on the navy tile, drawn for a
-// 16-cell square. It stands for Hitch itself, one place that ties the apps together, and is drawn to read at tab size.
+// The mark beside the name and in the tab: the capybara with one red rider, drawn for a 16-cell square.
 const MARK_CELLS = [
-  '.nnnnnnnnnnnnnn.', 'nnnnnnnnnnnnnnnn', 'nnnpppnnnnpppnnn', 'nnnpppnnnnpppnnn', 'nnnpppnnnnpppnnn',
-  'nnnpppnnnnpppnnn', 'nnnrrrnrrrnrrrnn', 'nnrrrnrrrnrrrnnn', 'nnrrnrrrnrrrnrnn', 'nnrnrrrnrrrnrrnn',
-  'nnnpppnnnnpppnnn', 'nnnpppnnnnpppnnn', 'nnnpppnnnnpppnnn', 'nnnpppnnnnpppnnn', 'nnnnnnnnnnnnnnnn',
-  '.nnnnnnnnnnnnnn.',
+  '.nnnnnnnnnnnnnn.', 'nnnnnnnnnnnnnnnn', 'nnnnnnnnnnnnnnnn', 'nnnnnfnnnnrrnnnn', 'nnlllfdnnyrrrrnn',
+  'nffffffnnnrrRRRn', 'nffkffflllllllln', 'nffffffffffffffn', 'nkfffffffffffffn', 'nffffffffffffffn',
+  'nnfddddddddddddn', 'wpppppppppppppww', 'wwwppppppppppwww', 'wbbwwwwwwwwwwbbw', 'wwwwwwbbbwwwwwww',
+  '.wwwwwwwwwwwwww.',
 ];
 const MARK = '<svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">' + pixels(MARK_CELLS) + '</svg>';
 // The tab icon is the same mark, written into the page as two small PNGs in data: addresses, so nothing is fetched for
-// it: the 16-cell drawing above for ordinary screens, and a 32-cell drawing of the same H for dense ones.
+// it: the 16-cell drawing above for ordinary screens, and a 32-cell drawing of the same scene for dense ones.
 const TAB_ICONS = {
-  16: 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAMAAAAoLQ9TAAAADFBMVEUAAAAeNVfz6tfYQyvEJ5CyAAAAAXRSTlMAQObYZgAAADFJREFUeNpjYGBEAQxofKAIEDMxMTHCKTIFmJmZ4RgkgMKHCCDEIAJIaqjnDrzeZQAAxrABdb6RHFEAAAAASUVORK5CYII=',
-  32: 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAADFBMVEUAAAAeNVfz6tfYQyvEJ5CyAAAAAXRSTlMAQObYZgAAAEhJREFUeNpjYGBgxAMYGPDLg1QwEgDEKmACA5ggMm8kKWAGAqwEVAFOeWaEAhyK4ApwGQJTgM8RdHLkaHogPuOQnzkJZW8GBgBkZAYBoeHtWQAAAABJRU5ErkJggg==',
+  16: 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAMAAAAoLQ9TAAAAJFBMVEUAAACPKh6dvMuKakK4k18cGxjSsn4eNVfz6tfYQytPeJbNvJiH2iFhAAAAAXRSTlMAQObYZgAAAFVJREFUeNptykEOwCAIRNFREcr0/vctNWrU9i8IvADYFo475B/kHe4dVFWK2e3+Ekxa7SOl1KAGaG9+jALqCZ8Pk7Jk4LVGguR6B+TMWewY22CAW3gASOMGg/AjURIAAAAASUVORK5CYII=',
+  32: 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAAJ1BMVEUAAACPKh7P3NmdvMuKakK4k18cGxjSsn4eNVfz6tfYQytPeJbNvJi+MIpHAAAAAXRSTlMAQObYZgAAALxJREFUeNq1kVESgyAMBZ8WCCXe/7yFBAy0gF/dcUaGtyQRAcQNwCZnNWy9MOLaWAspJZticjKlzugEInldVwqdYQI5R12FpkCOFrxz3oSjUAXySha+jaMILVeGMVWQ/ZBRQ/td8lC8Bd/yERJhnjUDcZd7d7f4g1BuRYUQ7Bu73CrUi3gSpOgv+rNWqQrM7x0Myc9ZVjY5C0OJ8+zdnInAszZcAb8KPEH3wQ9gODCptahgLmSITYfMdgJ8AO/GHXhpe1nAAAAAAElFTkSuQmCC',
 };
 const ICON_LINKS = Object.entries(TAB_ICONS).map(([size, png]) => '<link rel="icon" type="image/png" sizes="' + size + 'x' + size + '" href="data:image/png;base64,' + png + '">').join('');
 // img-src data: is there for one thing, the page's own tab icon. No image can be loaded from any address.

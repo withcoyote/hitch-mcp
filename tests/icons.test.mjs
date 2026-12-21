@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import pkg from '../package.json' with { type: 'json' };
 import { environment } from './d1.mjs';
 import { call, ORIGIN, rpc, tokens } from './helpers.mjs';
+import { layout } from '../src/layout.mjs';
 
 const ICONS = [
   { src: ORIGIN + '/apple-touch-icon.png', mimeType: 'image/png', sizes: ['180x180'] },
@@ -31,6 +32,11 @@ test('the icons are served without sign-in, kept for a week, drawable from other
   const bytes = Buffer.from(await ico.arrayBuffer());
   assert.deepEqual([bytes.readUInt16LE(0), bytes.readUInt16LE(2), bytes.readUInt16LE(4)], [0, 1, 2], 'an icon file holding two images');
   assert.deepEqual([bytes[6], bytes[22]], [16, 32]);
+  // Its two images are the pages' own tab icons, byte for byte, so the tab and the favicon are the same capybara.
+  const html = await (await layout({ title: 'T', body: '' })).text();
+  const tabs = [...html.matchAll(/<link rel="icon" type="image\/png" sizes="(\d+)x\1" href="data:image\/png;base64,([A-Za-z0-9+/=]+)">/g)].map(icon => icon[2]);
+  const entries = [0, 1].map(i => bytes.subarray(bytes.readUInt32LE(6 + 16 * i + 12), bytes.readUInt32LE(6 + 16 * i + 12) + bytes.readUInt32LE(6 + 16 * i + 8)).toString('base64'));
+  assert.deepEqual(entries, tabs);
   assert.equal((await call(env, '/icon.png', { method: 'POST' })).status, 405);
   assert.equal((await call(env, '/icon-512.png')).status, 404);
 });
