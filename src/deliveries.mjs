@@ -83,10 +83,11 @@ const sourceKind = event => event?.name === 'capy.thread.mention' ? 'thread' : e
 const sourceKindOf = body => { try { return sourceKind(JSON.parse(body)) ?? 'event'; } catch { return 'event'; } };
 
 // One log line for a wake that was tried or held, in the owner's log. A cancelled wake was withdrawn, not tried.
-// what names the kind of wake, from a fixed list.
+// what names the kind of wake, from a fixed list. A wake that ends failed or not_sent without an attempt could not
+// be signed (legacy wakes say not_sent, crew wakes failed); only a wake left pending without an attempt was held.
 export function logWake(env, state, attempted, status, attempts, what) {
   const outcome = state === 'pending' ? (attempted ? 'retrying' : 'held') : state === 'not_sent' ? 'failed' : state;
-  const reason = attempted ? (status === null ? 'no_answer' : 'http_' + status) : state === 'not_sent' ? 'signing_failed' : 'held_by_policy';
+  const reason = attempted ? (status === null ? 'no_answer' : 'http_' + status) : state === 'not_sent' || state === 'failed' ? 'signing_failed' : 'held_by_policy';
   if (state === 'cancelled') return;
   return logEvent(env, { kind: 'wake', status: outcome, reason, detail: what + (attempted ? ' · attempt ' + attempts : '') });
 }

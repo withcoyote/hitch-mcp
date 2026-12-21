@@ -273,6 +273,17 @@ test('an ordinary subscription lapse holds a retry until the same chat renews', 
   assert.equal(delivered(seen)[0].headers['webhook-id'], delivered(seen)[1].headers['webhook-id']);
 });
 
+test('a crew wake whose secret cannot be opened is logged as a signing failure, not a policy hold', async t => {
+  const env = envForCrew(), seen = fakeChatGPT(t);
+  const access = (await tokens(env)).body.access_token;
+  await pendingTask(env, access);
+  env.DB.raw.prepare("UPDATE crew_subscriptions SET secret = 'not-a-sealed-secret'").run();
+  await deliverCrew(env);
+  assert.equal(delivered(seen).length, 0);
+  const rows = env.DB.raw.prepare("SELECT status, reason, detail FROM gateway_log WHERE kind = 'wake'").all().map(row => ({ ...row }));
+  assert.deepEqual(rows, [{ status: 'failed', reason: 'signing_failed', detail: 'crew task' }]);
+});
+
 test('two overlapping drains send one callback for the same pending notification', { timeout: 5000 }, async t => {
   let entered, release;
   const enteredCallback = new Promise(resolve => { entered = resolve; });
