@@ -68,14 +68,35 @@ test('an expired stored subscription cannot retain unsent rows beyond the hold p
   assert.deepEqual(w.row(), { state: 'cancelled', status: null, attempts: 0, claim: null });
 });
 
-test('expiry during asynchronous signing stops the POST without consuming an attempt', async t => {
-  const w = await fixture(t);
-  w.env.DB.raw.prepare('UPDATE subscriptions SET expires_at=?').run(w.now + 500);
-  whileSigning(t, () => { w.now += 500; });
-  await w.run();
-  assert.equal(w.calls.length, 0);
-  assert.deepEqual(w.row(), { state: 'pending', status: null, attempts: 0, claim: null });
-});
+// Something changes while the wake is being signed. None of these may reach the callback or spend an attempt; an
+// unsubscribe or a removed watch also cancels the wake, the rest leave it waiting.
+const pending = { state: 'pending', status: null, attempts: 0, claim: null }, cancelled = { ...pending, state: 'cancelled' };
+const SIGNING_RACES = [
+  { name: 'expiry during asynchronous signing stops the POST without consuming an attempt',
+    before: w => w.env.DB.raw.prepare('UPDATE subscriptions SET expires_at=?').run(w.now + 500), during: w => { w.now += 500; }, row: pending },
+  { name: 'a grant revoked during signing cannot receive a queued wake',
+    during: w => w.env.DB.raw.prepare('DELETE FROM oauth_tokens WHERE grant_id=?').run(GRANT), row: pending },
+  { name: 'a grant expiring during signing is checked even while its subscription remains live',
+    before: w => w.env.DB.raw.prepare('UPDATE oauth_tokens SET expires_at=?').run(w.now + 500), during: w => { w.now += 500; }, row: pending },
+  { name: 'explicit unsubscribe during signing cancels the row and does not spend an attempt',
+    during: w => unsubscribe(w.env, GRANT, { id: SUB }), row: cancelled },
+  ...[false, true].map(readded => ({ name: 'a watch removed' + (readded ? ' and replaced' : '') + ' during signing cannot authorize its old event', watched: true,
+    during: w => {
+      w.env.DB.raw.prepare('DELETE FROM watches').run();
+      if (readded) w.env.DB.raw.prepare(`INSERT INTO watches(thread,enrollment,project,added_at)
+        VALUES('jam_fixture','enrollment_replacement','project_fixture',?)`).run(w.now);
+    }, row: cancelled })),
+];
+for (const race of SIGNING_RACES) {
+  test(race.name, async t => {
+    const w = await fixture(t, race.watched);
+    race.before?.(w);
+    whileSigning(t, () => race.during(w));
+    await w.run();
+    assert.equal(w.calls.length, 0);
+    assert.deepEqual(w.row(), race.row);
+  });
+}
 
 test('the clock is checked again after the final database response and an unused reservation is rolled back', async t => {
   const w = await fixture(t), prepare = w.env.DB.prepare.bind(w.env.DB);
@@ -90,45 +111,6 @@ test('the clock is checked again after the final database response and an unused
   assert.equal(w.calls.length, 0);
   assert.deepEqual(w.row(), { state: 'pending', status: null, attempts: 0, claim: null });
 });
-
-test('a grant revoked during signing cannot receive a queued wake', async t => {
-  const w = await fixture(t);
-  whileSigning(t, () => w.env.DB.raw.prepare('DELETE FROM oauth_tokens WHERE grant_id=?').run(GRANT));
-  await w.run();
-  assert.equal(w.calls.length, 0);
-  assert.deepEqual(w.row(), { state: 'pending', status: null, attempts: 0, claim: null });
-});
-
-test('a grant expiring during signing is checked even while its subscription remains live', async t => {
-  const w = await fixture(t);
-  w.env.DB.raw.prepare('UPDATE oauth_tokens SET expires_at=?').run(w.now + 500);
-  whileSigning(t, () => { w.now += 500; });
-  await w.run();
-  assert.equal(w.calls.length, 0);
-  assert.deepEqual(w.row(), { state: 'pending', status: null, attempts: 0, claim: null });
-});
-
-test('explicit unsubscribe during signing cancels the row and does not spend an attempt', async t => {
-  const w = await fixture(t);
-  whileSigning(t, () => unsubscribe(w.env, GRANT, { id: SUB }));
-  await w.run();
-  assert.equal(w.calls.length, 0);
-  assert.deepEqual(w.row(), { state: 'cancelled', status: null, attempts: 0, claim: null });
-});
-
-for (const readded of [false, true]) {
-  test('a watch removed' + (readded ? ' and replaced' : '') + ' during signing cannot authorize its old event', async t => {
-    const w = await fixture(t, true);
-    whileSigning(t, () => {
-      w.env.DB.raw.prepare('DELETE FROM watches').run();
-      if (readded) w.env.DB.raw.prepare(`INSERT INTO watches(thread,enrollment,project,added_at)
-        VALUES('jam_fixture','enrollment_replacement','project_fixture',?)`).run(w.now);
-    });
-    await w.run();
-    assert.equal(w.calls.length, 0);
-    assert.deepEqual(w.row(), { state: 'cancelled', status: null, attempts: 0, claim: null });
-  });
-}
 
 test('renewing expiry during signing uses current authorization and can deliver once', async t => {
   const w = await fixture(t);
