@@ -114,6 +114,19 @@ test('different subscriptions racing each other never exceed the cap', async t =
   assert.equal(count(env, 'subscriptions'), 4);
 });
 
+test('a lifetime that is not a whole number of at least a second is refused before the callback is called', async t => {
+  const { env, access } = await connected(), seen = fakeChatGPT(t);
+  for (const ttlMs of [0, -1, -3_600_000, 999, 0.5, 1000.5, '3600000', true]) {
+    const refused = await rpc(env, access, 'events/subscribe', subscription({ ttlMs }));
+    assert.equal(refused.body.error?.data?.reason, 'invalid_subscription_arguments', String(ttlMs));
+  }
+  assert.equal(seen.length, 0);
+  assert.equal(count(env, 'subscriptions'), 0);
+  const short = (await rpc(env, access, 'events/subscribe', subscription({ ttlMs: 1000 }))).body.result;
+  assert.ok(Date.parse(short.refreshBefore) - Date.now() <= 1000);
+  assert.ok((await rpc(env, access, 'events/subscribe', subscription({ ttlMs: null }))).body.result.id);
+});
+
 test('a second approved sign-in cannot see, remove, or inherit the first one\'s subscription', async t => {
   const { env, access } = await connected();
   fakeChatGPT(t);

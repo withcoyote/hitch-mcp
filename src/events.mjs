@@ -104,6 +104,8 @@ export async function subscribe(env, grant, params, now = Date.now()) {
   const args = subscriptionArguments(params, env), delivery = params.delivery;
   if (delivery?.mode !== 'webhook') throw new Refused('unsupported_delivery');
   try { signingKey(delivery.secret); } catch { throw new Refused('invalid_signing_secret'); }
+  // As for crew subscriptions: no lifetime, or a whole number of milliseconds of at least a second, capped at an hour.
+  if (params.ttlMs != null && (!Number.isInteger(params.ttlMs) || params.ttlMs < 1000)) throw new Refused('invalid_subscription_arguments');
   const url = callbackUrl(delivery.url, env);
   if (!(await env.DB.prepare('SELECT ' + GRANT + ' AS live').bind(grant, identity, now).first())?.live) throw new Refused('unknown_target');
   // Inspect an owned pre-upgrade row before ordinary expiry cleanup can remove it. The final
@@ -117,10 +119,11 @@ export async function subscribe(env, grant, params, now = Date.now()) {
   if (!(await env.DB.prepare('SELECT ' + count + ' AND ' + AVAILABLE_SUB + ') < ? AS room')
     .bind(identity, id, check, check, SUBSCRIPTIONS).first()).room) throw new Refused('admission_cap_reached', -32015);
   await verify(url, delivery.secret, id, now);
-  const expires = now + Math.min(typeof params.ttlMs === 'number' && params.ttlMs > 0 ? params.ttlMs : LIFETIME_MS, LIFETIME_MS);
   // The cap is checked again inside the write, so requests racing each other cannot exceed it.
   const encrypted = await seal(delivery.secret, env.SUBSCRIPTION_ENCRYPTION_KEY, id);
   const remembered = await rememberSubscriptions(env, identity), at = Math.max(now, Date.now());
+  // The lifetime runs from the write, so a short one cannot run out while the callback is verified.
+  const expires = at + Math.min(params.ttlMs ?? LIFETIME_MS, LIFETIME_MS);
   if (!identityEnabled(env)) throw new Refused('unknown_target');
   // An expired legacy row can disappear during verification and another same-grant request
   // can then choose the new scoped ID. Only one ID may own this logical subscription. Check

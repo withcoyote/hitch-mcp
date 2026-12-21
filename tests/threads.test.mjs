@@ -159,6 +159,22 @@ test('an edit that adds a tag wakes, naming the message it replaces; editing a m
   assert.deepEqual(w.wakes().flatMap(x => x.data.mentions.map(m => [m.messageId, m.rootId])), [[edit.id, plain.id]]);
 });
 
+test('an edit of a tag reported long ago does not wake again, and edits take no room in what is remembered', async t => {
+  const w = await bridge(t, 'forward');
+  await w.subscribe();
+  await w.tool('add', { thread_id: THREAD });
+  await w.run();
+  const first = w.say(TAG + ' first request');
+  for (let n = 0; n < 100; n++) w.say(TAG + ' request ' + n);
+  for (let n = 0; n < 4; n++) await w.run();
+  const reported = () => w.wakes().flatMap(x => x.data.mentions.map(m => m.messageId));
+  assert.equal(reported().length, 101);
+  const edit = w.say(TAG + ' first request, reworded', { editOf: first.id });
+  await w.run(); await w.run();
+  assert.equal(reported().length, 101);
+  assert.equal(JSON.parse(w.env.DB.raw.prepare('SELECT seen FROM watches').get().seen)[edit.id], undefined);
+});
+
 test('every tag is reported when more than one event can hold arrive before the first read', async t => {
   const w = await bridge(t, 'forward');
   await w.subscribe();

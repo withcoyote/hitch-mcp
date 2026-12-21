@@ -12,7 +12,7 @@ import { isBridgeAuthored } from './bridge-authors.mjs';
 import { bridgePosts } from './bridge-posts.mjs';
 
 export const THREAD_EVENT = 'capy.thread.mention', THREAD_SCOPE = 'capy:managed-threads', MAX_WATCHES = 16;
-const PAGE = 50, LONGEST = 64 * 1024, BASELINE_PAGES = 4, READS = 8, REMEMBER = 100, MENTIONS = 50, RECENT_MS = 10 * 60_000, RECENT_PAGES = 2;
+const PAGE = 50, LONGEST = 64 * 1024, BASELINE_PAGES = 4, READS = 8, REMEMBER = 500, MENTIONS = 50, RECENT_MS = 10 * 60_000, RECENT_PAGES = 2;
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 // Capy's message ids begin with their time, so the first id that could belong to a moment is a place to read from.
 export function position(ms) {
@@ -116,9 +116,9 @@ export async function removeWatch(env, threadId) {
 
 // Reads what is new in one thread and, in a single write, records it and queues a wake if the agent was tagged.
 // Capy pages forward from a cursor when it gives one and otherwise returns the latest page, so the same
-// messages can be read again; the recent ids that tagged the agent are remembered, and a tag wakes once either
-// way. An edit carries the id of the message it replaces; a message that already woke the agent does not wake
-// it again when edited. Every tag found is reported, fifty to an event. The write applies only to the watch
+// messages can be read again; the last 500 tagged messages, most recently seen last, are remembered by the id of
+// the message an edit replaces, and a tag wakes once either way. An edit carries the id of the message it
+// replaces and takes no room of its own; a message that already woke the agent does not wake it again when edited. Every tag found is reported, fifty to an event. The write applies only to the watch
 // that was read: if the thread was removed meanwhile, or removed and added again, nothing is recorded or queued.
 async function check(env, watch, subs, now, held) {
   const identity = identityId(env);
@@ -135,7 +135,8 @@ async function check(env, watch, subs, now, held) {
       if (!seen[root] && when > watch.added_at && !posted.has(m.id) && !isBridgeAuthored(env, m)) {
         mentions.push({ messageId: m.id, rootId: root, occurredAt: new Date(when).toISOString(), match: 'text_tag', source: m.source });
       }
-      seen[root] = seen[m.id] = 1;
+      delete seen[root];
+      seen[root] = 1;
     }
     return body.cursor;
   };
