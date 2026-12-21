@@ -1,8 +1,16 @@
+<p align="center"><img src="docs/images/hitch-hero.gif" alt="A pixel-art capybara swims across a rainy river. A red bird, a robot with a red umbrella and a frog under a lotus leaf arrive one at a time and ride on its back." width="960"></p>
+
 # Hitch
 
-See also [Bridge / Devin](https://github.com/withcoyote/devin-mcp-bridge).
+**MCP gives an assistant a plug. Hitch gives it a seat.**
 
 Hitch is an MCP connector that lets ChatGPT, or another MCP client you allow, work with Capy: read Captain conversations, reply in a thread and hand off work. You run it yourself as a Cloudflare Worker with a D1 database.
+
+| Review a sign-in | Connections | Approved | Logs |
+|---|---|---|---|
+| <img src="docs/images/approve.png" alt="The owner page asks “Approve ChatGPT?” and shows the app, its connector, when the sign-in started and the profile it will connect as." width="200"> | <img src="docs/images/connections.png" alt="The connections page. A bird, a robot and a frog ride the capybara, one for each live connection, and each connection in the list has a Revoke button." width="200"> | <img src="docs/images/approved.png" alt="The page says “Approved. This connection uses Moss.” The newest rider, the frog, sits on the capybara’s back with the other two." width="200"> | <img src="docs/images/logs.png" alt="The Logs page lists the profiles Wren, Bolt and Moss, each with its last run and an “ok” mark." width="200"> |
+
+See also [Bridge / Devin](https://github.com/withcoyote/devin-mcp-bridge).
 
 ![ChatGPT and opt-in Claude connect through a self-hosted MCP bridge to Capy projects, issues and captain threads. Other clients are unverified; Dot notifications are experimental.](docs/images/overview.svg)
 
