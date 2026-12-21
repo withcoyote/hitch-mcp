@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto';
 import { randomBytes } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 export const SOURCE = 'https://docs.capy.ai/openapi.json', CHECKED = '2026-12-19';
 export const DESCRIPTION_SHA256 = '333ec6cf2dde1204fa25ff5e40dfaa79f288fd63088248e108fb0b92f7f0abbe';
@@ -174,7 +174,7 @@ export function verify(target = TARGET, pinned = CONTRACT_SHA256) {
 export function writeContract(text, target = TARGET) {
   const temporary = target + '.' + process.pid + '.' + randomBytes(8).toString('hex') + '.tmp';
   try {
-    writeFileSync(temporary, text, { flag: 'wx', mode: 0o644 });
+    writeFileSync(temporary, text, { flag: 'wx', mode: 0o600 });
     renameSync(temporary, target);
   } catch { rmSync(temporary, { force: true }); fail('Could not write contracts/contract.json. Nothing was left behind.'); }
 }
@@ -215,7 +215,7 @@ export async function build({ openapi, policy, fields, fetcher, saveOpenapi, pin
   return text;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const args = process.argv.slice(2), at = args.indexOf('--openapi'), saveAt = args.indexOf('--save-openapi');
   try {
     if (args.filter(arg => arg === '--save-openapi').length > 1) fail('Give --save-openapi only once.');

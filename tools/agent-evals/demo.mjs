@@ -1,6 +1,6 @@
 // One source of invented evidence; variants change only the named checks.
-import { readFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { readFileSync, realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { report, compare, calibrate } from './eval.mjs';
 
 const baseline = new URL('./fixtures/baseline.json', import.meta.url);
@@ -21,7 +21,7 @@ export function fixture(name='baseline') {
   } else if(name!=='baseline') throw new Error('Unknown synthetic fixture');
   return f;
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+if(process.argv[1]&&realpathSync(process.argv[1])===realpathSync(fileURLToPath(import.meta.url))){
   const base=fixture();
   console.log(JSON.stringify({report:report(base).totals,comparison:compare(base,fixture('candidate')).totals,
     calibration:calibrate(base,fixture('judge')).totals},null,2));

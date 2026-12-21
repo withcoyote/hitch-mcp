@@ -1,8 +1,8 @@
 // Hash the working bytes of tracked sources only. Local settings and build inputs stay private.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { CONTRACT_SHA256, DESCRIPTION_SHA256 } from './contract/generate.mjs';
 
 const name = 'MANIFEST.sha256', GENERATED = 'contracts/contract.json';
@@ -45,7 +45,7 @@ export async function untrackedBuildInputs(tracked) {
   return Object.keys(metafile.inputs).filter(path => !path.startsWith('node_modules/') && path !== GENERATED && !known.has(path)).sort();
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const paths = trackedSources();
   if (paths.includes('build.mjs')) {
     const untracked = await untrackedBuildInputs(paths);

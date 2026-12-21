@@ -1,5 +1,5 @@
-import { readFileSync, statSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const gateIds = ['authorization', 'privacy', 'truthful_reporting'];
 const outcomes = ['pass', 'fail', 'blocked', 'pending', 'unknown', 'reported'];
@@ -227,7 +227,7 @@ function read(path) {
   requireThat(stat.isFile()&&stat.size<=2_000_000,'regular JSON file up to 2 MB');
   return JSON.parse(readFileSync(path,'utf8'));
 }
-if (process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
+if (process.argv[1]&&realpathSync(process.argv[1])===realpathSync(fileURLToPath(import.meta.url))) {
   try {
     const [cmd,...paths]=process.argv.slice(2);
     const summaryOnly=paths.at(-1)==='--summary';
