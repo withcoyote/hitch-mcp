@@ -12,7 +12,7 @@ import { position } from './threads.mjs';
 import { clientProfile } from './oauth.mjs';
 import { permittedCallback } from './callbacks.mjs';
 
-const DAY = 86_400_000, HOUR = 3_600_000, LEASE = 60_000, RETRIES = [60_000, 120_000, 300_000, 900_000, HOUR];
+const DAY = 86_400_000, HOUR = 3_600_000, MINUTE = 60_000, LEASE = 60_000, RETRIES = [60_000, 120_000, 300_000, 900_000, HOUR];
 const AUTHORITY = 'notification_only_recheck_user_authorization';
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,190}$/;
 const enabled = env => env.OWNERSHIP_ENABLED === 'true' && env.DOT_ROUTING_ENABLED === 'true' && identityEnabled(env)
@@ -99,10 +99,19 @@ async function scanOne(env, owner, deadline) {
     cursor, JSON.stringify(owner.resource_kind === 'issue' ? currentIssueFingerprints : Object.fromEntries(Object.entries(seen).slice(-200))), now, ...resourceValues(owner), owner.epoch,
     lease, now, ...ownerValues(owner)));
     await env.DB.batch(statements);
-  } catch {
-    await sql(env, `UPDATE work_feedback_state SET checked_at=?,problem='feedback_read_unavailable',lease=NULL,lease_until=0
+  } catch (error) {
+    // Back off as the event scan does: Capy's Retry-After or a refused key pauses this profile's feedback
+    // scans, and a resource Capy forbids is not read again for ten minutes.
+    const failed = Date.now(), status = error instanceof CapyError ? error.status : null;
+    const pause = status === 429 ? failed + Math.min(Math.max((error.retryAfter ?? 0) * 1000, MINUTE), 15 * MINUTE)
+      : status === 401 ? failed + 10 * MINUTE : 0;
+    await sql(env, `UPDATE work_feedback_state SET checked_at=?,problem='feedback_read_unavailable',lease=NULL,lease_until=?
       WHERE namespace=? AND resource_kind=? AND resource_id=? AND epoch=? AND lease=?`,
-    Date.now(), ...resourceValues(owner), owner.epoch, lease).run();
+    failed, status === 403 ? failed + 10 * MINUTE : 0, ...resourceValues(owner), owner.epoch, lease).run();
+    if (!pause) return false;
+    await sql(env, `INSERT INTO state (identity_id,key,value) VALUES (?,'feedback_pause_until',?)
+      ON CONFLICT(identity_id,key) DO UPDATE SET value=excluded.value`, identityId(env), String(pause)).run();
+    return true;
   }
 }
 
@@ -218,7 +227,9 @@ export async function tickWorkFeedback(env, maintenance = {}) {
       AND EXISTS (SELECT 1 FROM oauth_tokens t WHERE t.grant_id=r.owner_grant_id AND t.expires_at>?)
       AND EXISTS (SELECT 1 FROM crew_subscriptions s WHERE s.worker_id=w.id AND s.grant_id=w.grant_id AND s.expires_at>?)
     ORDER BY COALESCE(f.checked_at,0),r.resource_id LIMIT 4`, env.OWNERSHIP_NAMESPACE, identityId(env), now, now, now).all()).results;
-  for (const owner of owners) { if (Date.now() >= deadline) break; await scanOne(env, owner, deadline); }
+  const paused = await sql(env, `SELECT MAX(CAST(value AS INTEGER)) AS until FROM state
+    WHERE identity_id=? AND key IN ('capy_pause_until','feedback_pause_until')`, identityId(env)).first();
+  if (!(now < paused?.until)) for (const owner of owners) { if (Date.now() >= deadline || await scanOne(env, owner, deadline)) break; }
   await deliverWorkFeedback(env, maintenance);
 }
 

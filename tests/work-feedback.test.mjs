@@ -453,3 +453,24 @@ test('owner feedback outside a narrowed project list is held, not cancelled', as
   assert.deepEqual({ ...env.DB.raw.prepare('SELECT state, attempts FROM work_feedback_deliveries').get() }, { state: 'pending', attempts: 0 });
   assert.equal(f.callbacks.filter(c => c.body.name === CREW_EVENT).length, 1);
 });
+
+test('owner feedback scans wait as Capy says after 429, pause after 401, and back one resource off after 403', async t => {
+  const { f, conn } = await setup(t);
+  let now = Date.now(), answer = null;
+  t.mock.method(Date, 'now', () => now);
+  f.intercept(call => call.method === 'GET' && answer ? answer() : null);
+  const reads = () => f.calls.filter(c => c.method === 'GET' && c.path.includes('/threads/')).length;
+  const scan = async () => { const before = reads(); await tickWorkFeedback(conn.resolved); return reads() - before; };
+  answer = () => new Response(null, { status: 429, headers: { 'Retry-After': '600' } });
+  assert.equal(await scan(), 1);
+  now += 60_000; assert.equal(await scan(), 0, 'waits for Retry-After');
+  now += 540_000; answer = () => new Response(null, { status: 401 });
+  assert.equal(await scan(), 1);
+  now += 9 * 60_000; assert.equal(await scan(), 0, 'a refused key is not retried every minute');
+  now += 60_000; answer = () => new Response(null, { status: 403 });
+  assert.equal(await scan(), 1);
+  now += 9 * 60_000; assert.equal(await scan(), 0, 'a forbidden resource waits ten minutes');
+  now += 60_000; answer = null;
+  assert.ok(await scan() > 0);
+  assert.equal(f.callbacks.filter(c => c.body.name === CREW_EVENT && c.body.data.kind === 'work_feedback').length, 1);
+});
