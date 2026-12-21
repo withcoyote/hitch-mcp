@@ -8,6 +8,7 @@ import { tickWorkFeedback } from './work-feedback.mjs';
 import { ownerRecovery } from './ownership-recovery.mjs';
 import { ownerLogs } from './owner-logs.mjs';
 import { FONTS } from './fonts.mjs';
+import { ICON_FILES } from './icons.mjs';
 
 // Answers that are not a handler's own say so with no-store, like the handlers' answers do.
 const plain = (body, status) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
@@ -61,6 +62,13 @@ const routes = {
     const bytes = Uint8Array.from(atob(data), character => character.charCodeAt(0));
     return ['GET /assets/fonts/' + name, () => new Response(bytes, { headers: { 'Content-Type': 'font/woff2',
       'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin' } })];
+  })),
+  // The app icon, public like /health so browsers and MCP clients can show it. Kept for a week; names are not hashed.
+  // Cross-origin so a client page can draw it from another site.
+  ...Object.fromEntries(Object.entries(ICON_FILES).map(([path, { type, data }]) => {
+    const bytes = Uint8Array.from(atob(data), character => character.charCodeAt(0));
+    return ['GET ' + path, () => new Response(bytes, { headers: { 'Content-Type': type, 'Cache-Control': 'public, max-age=604800',
+      'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'cross-origin' } })];
   })),
   'POST /mcp': async (request, env, ctx) => {
     const connection = await grantOf(request, env);

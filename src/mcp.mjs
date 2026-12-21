@@ -2,6 +2,7 @@ import { createMcpHandler, ProtocolError, Server } from '@modelcontextprotocol/s
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/server/validators/cf-worker';
 import { z } from 'zod';
 import pkg from '../package.json' with { type: 'json' };
+import { serverIcons } from './icons.mjs';
 import { definitions, Refused, status, subscribe, unsubscribe } from './events.mjs';
 import { boundedText } from './crypto.mjs';
 import { unauthorized } from './oauth.mjs';
@@ -67,7 +68,7 @@ const REASONS = new Set(['unknown_event', 'invalid_subscription_arguments', 'uns
 
 // Tool failures that are Capy's answer (or no answer), which the owner's log records. Other failures are the caller's.
 const CAPY_FAILURES = new Set(['upstream_http_error', 'transport_error', 'response_unreadable', 'response_too_large']);
-function server(env, grant, client, ctx, diagnostic) {
+function server(env, grant, client, ctx, diagnostic, origin) {
   // JSON-RPC refusals can have HTTP status 200. Record only fixed labels at their source.
   const refused = (code, message, reason) => {
     diagnostic.error_code = Number.isInteger(code) ? code : null;
@@ -83,7 +84,7 @@ function server(env, grant, client, ctx, diagnostic) {
     ...(client === 'chatgpt' ? chatRoutingTools(env) : []), ...resourcePlanningTools(env), ...usageTools(env),
     ...(!restrictedIdentity(env) ? workspaceAgentTools(env) : []), ...profileTools(env),
     ...ownershipTools(env, (e, g, reference) => resolveWorkResource(e, reference)), ...workFeedbackTools(env)];
-  const mcp = new Server({ name: 'capy-wake-bridge', version: pkg.version },
+  const mcp = new Server({ name: 'capy-wake-bridge', version: pkg.version, icons: serverIcons(origin) },
     { capabilities: { tools: { listChanged: false }, ...(client === 'chatgpt' ? { events: {} } : {}) }, jsonSchemaValidator: validator,
       ...(continuity.length ? { instructions: continuityInstructions(continuity) } : {}) });
   mcp.setRequestHandler('tools/list', () => ({ tools: tools.map(({ run, ...tool }) => tool) }));
@@ -157,7 +158,7 @@ export async function handleMcp(request, { identity: env, grant, client, recheck
   if (parsedBody === undefined) request = new Request(request.url, { method: 'POST', headers: request.headers, body: text });
   const method = parsedBody === undefined ? 'unreadable' : METHODS.has(parsedBody?.method) ? parsedBody.method : 'other';
   const diagnostic = { event: 'mcp', method };
-  const handler = createMcpHandler(() => server(env, grant, client, ctx, diagnostic), { legacy: client === 'chatgpt' ? 'reject' : 'stateless',
+  const handler = createMcpHandler(() => server(env, grant, client, ctx, diagnostic, new URL(request.url).origin), { legacy: client === 'chatgpt' ? 'reject' : 'stateless',
     responseMode: 'auto', maxRequestBodySize: MAX_BODY, maxSubscriptions: 0, keepAliveMs: 0 });
   const response = await handler.fetch(request, { parsedBody });
   response.headers.set('Cache-Control', 'private, no-store');

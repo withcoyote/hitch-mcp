@@ -27,7 +27,8 @@ test('Claude uses OAuth and ordinary tools in both protocol eras, with no OpenAI
   const initialized = await legacyRpc(env, access, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'ChatGPT', version: 'spoofed-label' } });
   assert.equal(initialized.status, 200);
   assert.deepEqual(initialized.body.result.capabilities.tools, { listChanged: false });
-  assert.deepEqual(initialized.body.result.serverInfo, { name: 'capy-wake-bridge', version: pkg.version });
+  assert.deepEqual(initialized.body.result.serverInfo, { name: 'capy-wake-bridge', version: pkg.version, icons: ['/apple-touch-icon.png', '/icon-192.png', '/icon.png']
+    .map((path, i) => ({ src: 'https://bridge.example' + path, mimeType: 'image/png', sizes: [['180x180', '192x192', '512x512'][i]] })) });
   assert.equal(initialized.body.result.capabilities.events, undefined);
   const oldTools = await legacyRpc(env, access, 'tools/list');
   assert.ok(oldTools.body.result.tools.some(tool => tool.name === 'capy_thread_get'));
