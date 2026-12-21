@@ -8,9 +8,9 @@ import { environment } from './d1.mjs';
 import { fakeCapy, rpc, tokens } from './helpers.mjs';
 import { OPTIONAL_WRITES } from '../src/capytools.mjs';
 
-const PLAIN_SHAPE = '2acad947b834b3184ee59aebd701a1630cf47cc10979b3425457f8572a7d2a71';
-const WRITER_SHAPE = '6dfed481156154ba5f0fffca28e3bfcc90ec9419177394a8e49d8e1ebf13d0b7';
-const ALL_SHAPE = '1bc22bdedb91d5ef7e3899ff281406a6d9348081680a5ca915d1bcf7d4290d26';
+const PLAIN_SHAPE = 'ae1e98b2c2bbe4d5335006e3dd20a3ea8c46cf5c9cd63386352b781c876cfe40';
+const WRITER_SHAPE = '4b4ab16f566035d8e9e45928a6b7990a1ecb3989a938185f030a1fe4ee21a463';
+const ALL_SHAPE = '071cf6334b1d14f077cd0c3b9b5520230a5bf4f6263deaf7bf26f59fbe07c245';
 const sha = value => createHash('sha256').update(value).digest('hex');
 async function connected(t, settings = {}) {
   const env = { ...environment(), ...settings }, access = (await tokens(env)).body.access_token, { capy } = fakeCapy(t), sent = [];

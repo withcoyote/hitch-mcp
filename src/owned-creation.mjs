@@ -105,7 +105,7 @@ async function finish(env, e, state, code, status = null) {
 }
 
 const BEFORE_FETCH = new Set(['tool_not_enabled', 'bridge_has_no_capy_key', 'field_not_permitted', 'invalid_arguments',
-  'invalid_resource_id', 'assistant_identity_conflict', 'project_not_permitted', 'operation_not_project_scoped']);
+  'invalid_resource_id', 'assistant_identity_conflict', 'model_check_unavailable', 'project_not_permitted', 'operation_not_project_scoped']);
 function definitiveRefusal(result) {
   if (result?.isError !== true) return null;
   const error = result.structuredContent?.error;

@@ -485,7 +485,7 @@ const GATED = [
   ['capy_message_send', { threadId: 'jam_1', text: 'hi', clientKey: 'k' }, [{ delivery: 'interrupt' }, { editOf: 'm'.repeat(26) }, { switchTo: 'm'.repeat(26) }, { model: { modelId: 'x' } }, { pullRequestAuthor: 'capy' }]],
   ['capy_thread_create', { requestId: 'r', projectId: 'project_1', message: 'go' }, [{ environmentVariables: [{ name: 'TOKEN', value: 'secret' }] }, { authorId: 'user_person' }, { visibility: 'private' },
     { personal: true }, { device: { deviceId: 'device_1', workspace: { kind: 'worktree' } } }, { dock: 'dock_1' },
-    { machineSize: 'hyper' }, { model: { modelId: 'x' } }, { pullRequestAuthor: 'user' }]],
+    { pullRequestAuthor: 'user' }]],
   ['capy_issue_create', { projectId: 'project_1', title: 'An issue' }, [{ visibility: 'private' }, { createdAt: '2020-01-01T00:00:00Z' }, { updatedAt: '2020-01-01T00:00:00Z' }]],
   ['capy_issue_update', { code: 'ABC-1', title: 'Renamed' }, [{ visibility: 'org' }]],
   ['capy_threads_pin', { threadIds: ['jam_1'] }, [{ userId: 'user_person' }]],
@@ -508,11 +508,56 @@ test('fields the agent may not set are absent from each tool, refused through MC
     assert.equal((await w.direct(name, base)).isError, undefined, name + ' without them goes through');
   }
   assert.deepEqual(listed.find(tool => tool.name === 'capy_message_send').inputSchema.properties.delivery.enum, ['queue', 'steer']);
-  assert.deepEqual(Object.keys(listed.find(tool => tool.name === 'capy_thread_create').inputSchema.properties).sort(), ['captainId', 'message', 'projectId', 'requestId', 'title']);
+  assert.deepEqual(Object.keys(listed.find(tool => tool.name === 'capy_thread_create').inputSchema.properties).sort(), ['captainId', 'machineSize', 'message', 'model', 'projectId', 'requestId', 'title']);
   assert.deepEqual(Object.keys(listed.find(tool => tool.name === 'capy_message_send').inputSchema.properties).sort(), ['clientKey', 'delivery', 'files', 'text', 'threadId']);
   assert.equal(w.sent.length, GATED.length, 'only the calls without a gated field reached Capy');
   assert.equal((await w.direct('capy_message_send', { threadId: 'jam_1', text: 'hi', clientKey: 'k' })).isError, undefined);
   assert.equal(w.sent.at(-1).body.delivery, 'queue', 'a send with no delivery is queued, never left to Capy\'s interrupt default');
+});
+
+test('a new thread may name a model, reasoning mode, modes and machine size, each checked before anything is created', async t => {
+  const w = await bridge(t), base = { requestId: 'r', projectId: 'project_1', message: 'go' };
+  const catalog = { items: [{ id: 'anthropic/model-a', name: 'A', billing: 'private seat', route: 'member_seat', reasoningModes: ['low', 'high'], fast: true, pro: false, ultrafast: false }],
+    default: { modelId: 'anthropic/model-a', source: 'org', skipped: [] } };
+  let models = () => Response.json(catalog);
+  w.answer = request => request.path === '/api/v1/models' ? models() : Response.json({ id: 'jam_new' });
+  const schema = (await w.listed()).find(tool => tool.name === 'capy_thread_create').inputSchema;
+  assert.deepEqual(Object.keys(schema.properties.model.properties).sort(), ['modelId', 'modes', 'reasoningMode']);
+  assert.deepEqual(Object.keys(schema.properties.model.properties.modes.properties).sort(), ['fast', 'pro', 'ultrafast']);
+  assert.deepEqual(schema.properties.machineSize.enum, ['small', 'medium', 'large', 'ultra', 'hyper', 'bigguy']);
+  assert.ok(!schema.required.includes('model') && !schema.required.includes('machineSize'));
+
+  const chosen = { modelId: 'anthropic/model-a', reasoningMode: 'high', modes: { fast: true } };
+  assert.equal((await w.tool('capy_thread_create', { ...base, model: chosen, machineSize: 'large' })).result.isError, undefined);
+  assert.deepEqual(w.sent.map(request => [request.method, request.path]), [['GET', '/api/v1/models'], ['POST', '/api/v1/threads']]);
+  assert.deepEqual(w.sent[1].body.model, chosen);
+  assert.equal(w.sent[1].body.machineSize, 'large');
+  w.sent.length = 0;
+  assert.equal((await w.tool('capy_thread_create', { ...base, machineSize: 'small' })).result.isError, undefined);
+  assert.deepEqual(w.sent.map(request => request.path), ['/api/v1/threads'], 'a machine size alone needs no model lookup');
+  w.sent.length = 0;
+
+  for (const [model, details] of [
+    [{ modelId: 'openai/not-listed' }, { reason: 'model_not_available' }],
+    [{ modelId: 'anthropic/model-a', reasoningMode: 'max' }, { reason: 'reasoning_mode_not_supported', supportedReasoningModes: ['low', 'high'] }],
+    [{ modelId: 'anthropic/model-a', modes: { pro: true, fast: false } }, { reason: 'mode_not_supported', unsupportedModes: ['pro'] }],
+  ]) {
+    assert.deepEqual(error(await w.tool('capy_thread_create', { ...base, model })), { code: 'invalid_arguments', ...details }, JSON.stringify(model));
+  }
+  assert.deepEqual(w.sent.map(request => request.path), Array(3).fill('/api/v1/models'), 'a refused model creates nothing');
+  w.sent.length = 0;
+
+  for (const model of [{ modelId: 'x', modes: { daybreak: true } }, { modelId: 'x', reasoningMode: 'extreme' }, { reasoningMode: 'low' }, 'anthropic/model-a'])
+    assert.equal((await w.direct('capy_thread_create', { ...base, model })).structuredContent.error.code, 'invalid_arguments', JSON.stringify(model));
+  assert.equal((await w.direct('capy_thread_create', { ...base, machineSize: 'gigantic' })).structuredContent.error.code, 'invalid_arguments');
+  assert.equal(w.sent.length, 0, 'malformed choices never reach Capy');
+
+  for (const unavailable of [() => new Response('nope', { status: 503 }), () => Response.json({ items: [{ id: 'anthropic/model-a' }] })]) {
+    models = unavailable;
+    const refused = await w.direct('capy_thread_create', { ...base, model: { modelId: 'anthropic/model-a' } });
+    assert.deepEqual(refused.structuredContent.error, { code: 'model_check_unavailable' });
+  }
+  assert.ok(w.sent.every(request => request.path === '/api/v1/models'), 'an unconfirmed model creates nothing');
 });
 
 test('an issue comment, a new issue and an issue update may carry uploaded files', async t => {

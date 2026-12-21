@@ -26,7 +26,7 @@ const DELIVERY = ['queue', 'steer'];
 // Fields excluded from the ordinary tools. Only dock and device can be enabled by the
 // operator, with the narrower schemas below. These checks also apply before dispatch.
 const GATED = {
-  'threads.create': ['environmentVariables', 'authorId', 'visibility', 'personal', 'device', 'dock', 'machineSize', 'model', 'pullRequestAuthor'],
+  'threads.create': ['environmentVariables', 'authorId', 'visibility', 'personal', 'device', 'dock', 'pullRequestAuthor'],
   'issues.create': ['visibility', 'createdAt', 'updatedAt'],
   'issues.update': ['visibility'],
   'messages.send': ['model', 'editOf', 'switchTo', 'pullRequestAuthor'],
@@ -66,6 +66,14 @@ for (const branch of DEVICE_INPUT.properties.workspace.anyOf) {
   if (fields.repos) fields.repos.items = text;
 }
 const validDevice = new CfWorkerJsonSchemaValidator().getValidator(DEVICE_INPUT);
+// A model for a new thread, checked against this connection's model catalog before Capy is asked. Only the
+// mode flags the catalog reports per model are offered, so each one can be checked.
+const MODEL_INPUT = structuredClone(contract.schemas[contract.operations.find(op => op.operation_id === 'threads.create')
+  .body.properties.model.$ref.replace('#/$defs/', '')]);
+MODEL_INPUT.description = 'Optional. A model from capy_models_list, with an optional reasoningMode it lists and only the fast, pro or ultrafast modes it supports. Omit to use the connection’s default model. Checked against the model catalog before the thread is created; an unavailable choice creates nothing.';
+MODEL_INPUT.properties.modelId = { type: 'string', minLength: 1, maxLength: 191, pattern: '^[A-Za-z0-9._:/-]+$' };
+MODEL_INPUT.properties.modes = { ...MODEL_INPUT.properties.modes, properties: Object.fromEntries(['fast', 'pro', 'ultrafast'].map(flag => [flag, { type: 'boolean' }])) };
+const validModel = new CfWorkerJsonSchemaValidator().getValidator(MODEL_INPUT);
 const pathId = name => ({ name, in: 'path', required: true, schema: ID_INPUT });
 const AUTOMATION = pathId('automationId'), CAPTAIN = pathId('captainId');
 const REPO = { type: 'string', maxLength: 140, pattern: '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' };
@@ -144,6 +152,19 @@ function modelCatalog(data) {
   default: typeof data.default?.modelId === 'string'
     ? { modelId: data.default.modelId, source: DEFAULT_SOURCES.includes(source) ? source : null } : null };
 }
+// Checks a requested model against the catalog this key can run. Nothing is created when it cannot be confirmed.
+async function checkModel(env, selection) {
+  if (!validModel(selection).valid) return failure('invalid_arguments', { reason: 'model_invalid' });
+  const answer = await send(env, 'GET', '/api/v1/models');
+  if (answer.failed || !Array.isArray(answer.data?.items) || !answer.data.items.every(isModel)) return failure('model_check_unavailable');
+  const model = answer.data.items.find(item => item.id === selection.modelId);
+  if (!model) return failure('invalid_arguments', { reason: 'model_not_available' });
+  if (selection.reasoningMode !== undefined && !model.reasoningModes.includes(selection.reasoningMode))
+    return failure('invalid_arguments', { reason: 'reasoning_mode_not_supported', supportedReasoningModes: [...model.reasoningModes] });
+  const unsupported = Object.entries(selection.modes ?? {}).filter(([flag, on]) => on && !model[flag]).map(([flag]) => flag);
+  if (unsupported.length) return failure('invalid_arguments', { reason: 'mode_not_supported', unsupportedModes: unsupported });
+  return null;
+}
 const isRun = (run, automationId) => typeof run?.id === 'string' && run.automationId === automationId && typeof run.status === 'string' && STATUS.test(run.status);
 const runSummary = ({ id, automationId, status, startedAt, completedAt, createdAt }) =>
   ({ id, automationId, status, startedAt: time(startedAt), completedAt: time(completedAt), createdAt: time(createdAt) });
@@ -216,6 +237,8 @@ function inputSchema(op) {
   for (const key of GATED[op.operation_id] ?? []) delete properties[key];
   if (op.operation_id === 'threads.create') {
     properties.captainId = { ...ID_INPUT, description: 'Start a new crew thread under this Captain in projectId. It inherits the Captain’s visibility. To continue the Captain’s chat use capy_message_send with its ID as threadId.' };
+    properties.model = MODEL_INPUT;
+    properties.machineSize = { ...properties.machineSize, description: 'Optional cloud machine size for the new thread. Omit to use the project’s size.' };
   }
   if (op.operation_id === 'messages.send') {
     properties.delivery = { type: 'string', enum: DELIVERY, default: 'queue', description: 'queue waits until the current work finishes; steer lands at the agent\'s next step with nothing cancelled.' };
@@ -322,6 +345,11 @@ async function call(env, op, schema, input) {
   if (op.operation_id === 'threads.create' && Object.hasOwn(input, 'captainId') && !isId(input.captainId)) return failure('invalid_arguments');
   if (Object.hasOwn(input, 'dock') && !isId(input.dock)) return failure('invalid_arguments');
   if (Object.hasOwn(input, 'device') && (Object.hasOwn(input, 'dock') || !validDevice(input.device).valid)) return failure('invalid_arguments');
+  if (op.operation_id === 'threads.create' && Object.hasOwn(input, 'machineSize') && !schema.properties.machineSize.enum.includes(input.machineSize)) return failure('invalid_arguments');
+  if (op.operation_id === 'threads.create' && Object.hasOwn(input, 'model')) {
+    const refused = await checkModel(env, input.model);
+    if (refused) return refused;
+  }
   const args = structuredClone(input), field = MESSAGE_FIELD[op.operation_id];
   if (field) {
     args[field] = labelled(args[field], env.BRIDGE_PROFILE_NAME || env.TARGET[0].toUpperCase() + env.TARGET.slice(1));
@@ -376,7 +404,7 @@ async function upload(env, args) {
 
 const NOTES = {
   'files.upload': 'For a file too large for capy_file_upload: answers with a url per file, to which you PUT the bytes with exactly the declared Content-Type and Content-Length and no Authorization header. The bridge does not see that PUT and cannot confirm it. ',
-  'threads.create': 'Starts new work. Use a unique requestId and reuse it only for the same request. ',
+  'threads.create': 'Starts new work. Use a unique requestId and reuse it only for the same request. Optional model and machineSize choose what it runs on; a model is checked against capy_models_list first. ',
   'captains.get': 'The Captain’s id is its conversation threadId. Check needsYou and ask for pending requests. ',
   'messages.list': 'Use the Captain’s ID as threadId for its conversation. Without a cursor this starts at the oldest page. Pass cursor as after to read newer messages or beforeCursor as before for older ones. Null ends paging. If the cursor repeats, pause until messages settle. ',
   'messages.send': 'To continue a Captain’s conversation, use its ID as threadId. Use the same clientKey only for an identical send. Attach a file with files: [{ fileId, name }] after uploading it. ',
