@@ -25,6 +25,7 @@ test('helpers with no caller outside their module are not exported', async () =>
       'enqueueConnectionJob', 'claimConnectionJob', 'renewConnectionLease', 'finishConnectionJob'],
     'crypto.mjs': ['b64'],
     'ownership.mjs': ['settleOwnedMutation'],
+    'deliveries.mjs': ['callbackPermitted'],
   };
   for (const [file, names] of Object.entries(unused)) {
     const exported = Object.keys(await import('../src/' + file));

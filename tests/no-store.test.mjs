@@ -7,6 +7,7 @@ import { approve, call, continueSignIn, ORIGIN, REDIRECT, registerClient, signIn
 const check = async (response, status, body) => {
   assert.equal(response.status, status);
   assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  assert.equal(response.headers.get('X-Content-Type-Options'), 'nosniff');
   if (body) assert.deepEqual(await response.json(), body);
 };
 

@@ -8,7 +8,7 @@ import { tickWorkFeedback } from './work-feedback.mjs';
 import { ownerRecovery } from './ownership-recovery.mjs';
 
 // Answers that are not a handler's own say so with no-store, like the handlers' answers do.
-const plain = (body, status) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
+const plain = (body, status) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
 
 // /health is public, so anyone may call it as often as they like. Its answer is kept for thirty seconds and each
 // profile's database checks run at most once in that time. The answer holds fixed labels only; every caller still

@@ -61,7 +61,7 @@ async function chatgptGrant(env, sub, identity, clock) {
   const held = await env.DB.prepare('SELECT grant_id FROM subscriptions WHERE id = ? AND identity_id = ?').bind(sub, identity).first();
   return Boolean(held?.grant_id) && await clientProfileOfGrant(env, held.grant_id, clock()) === 'chatgpt';
 }
-export const callbackPermitted = (env, value) => permittedCallback(value, env) !== null && chatgptEnabled(env);
+const callbackPermitted = (env, value) => permittedCallback(value, env) !== null && chatgptEnabled(env);
 // Ineligible rows are left out before the per-run limit, so they cannot crowd out a wake that
 // may be sent. A profile holds a handful of subscriptions; grants past this bound are not sent to.
 const GRANTS_CHECKED = 16;
