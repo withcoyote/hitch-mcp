@@ -4,6 +4,7 @@
 import { b64url, boundedText, randomToken, sha256, sha256hex } from './crypto.mjs';
 import { allIdentityEnvironments, environmentForGrantIdentity, identityEnabled, identityId, resolveProfile } from './identities.mjs';
 import { escapeHtml } from './html.mjs';
+import { layout } from './layout.mjs';
 
 // Registration is open to anyone, so the client cap is spam protection, not a limit on real connections. A client
 // holding an unexpired token is never evicted and a refresh token lasts thirty days, so the cap must leave room for
@@ -138,12 +139,18 @@ export async function register(request, env, now = Date.now()) {
     grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] }, 201);
 }
 
-export const page = (title, lines, refresh, status = 200) => new Response(
-  '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-  (refresh ? '<meta http-equiv="refresh" content="4;url=' + refresh + '">' : '') + '<title>' + title + '</title></head><body><h1>' + title + '</h1>' +
-  lines.map(line => '<p>' + line + '</p>').join('') + '</body></html>',
-  { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; form-action 'self'",
-    'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' } });
+// A page of plain lines under one heading, in the shared layout. Each line is escaped HTML; a line that is itself a
+// form, list or block goes in as it is, the first text line reads as the page's lead. options: layout's state, owner and so on.
+export const page = (title, lines, refresh, status = 200, options = {}) => {
+  let lead = true;
+  const body = '<h1>' + html(title) + '</h1>' + lines.map(line => {
+    if (/^<(form|div|ul|dl|details|h2)\b/.test(line)) return line;
+    const paragraph = '<p' + (lead ? ' class="lede"' : '') + '>' + line + '</p>';
+    lead = false;
+    return paragraph;
+  }).join('');
+  return layout({ title, body, refresh, status, state: status >= 400 ? 'flat' : 'quiet', ...options });
+};
 
 // Shown on the sign-in page and on the owner's approval form, before anything is approved. PRIVACY_NOTICE_URL is
 // the operator's own notice: an https address with no login in it. OPERATOR_CONTACT is how to reach the operator.

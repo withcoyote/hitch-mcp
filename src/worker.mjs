@@ -6,6 +6,7 @@ import { tickCrew } from './crew-events.mjs';
 import { allIdentityEnvironments, identityConfigurationProblems } from './identities.mjs';
 import { tickWorkFeedback } from './work-feedback.mjs';
 import { ownerRecovery } from './ownership-recovery.mjs';
+import { FONTS } from './fonts.mjs';
 
 // Answers that are not a handler's own say so with no-store, like the handlers' answers do.
 const plain = (body, status) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
@@ -53,6 +54,12 @@ const routes = {
   'GET /owner-recovery': ownerRecovery,
   'POST /owner-recovery': ownerRecovery,
   'POST /token': token,
+  // The pages' fonts. Each name carries its content's hash, so a browser may keep it for a year.
+  ...Object.fromEntries(Object.entries(FONTS).map(([name, data]) => {
+    const bytes = Uint8Array.from(atob(data), character => character.charCodeAt(0));
+    return ['GET /assets/fonts/' + name, () => new Response(bytes, { headers: { 'Content-Type': 'font/woff2',
+      'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin' } })];
+  })),
   'POST /mcp': async (request, env, ctx) => {
     const connection = await grantOf(request, env);
     return connection ? handleMcp(request, connection, ctx) : unauthorized(request);

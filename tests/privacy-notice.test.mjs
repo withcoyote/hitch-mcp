@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { environment } from './d1.mjs';
 import { signIn } from './helpers.mjs';
 import { privacyNotice } from '../src/oauth.mjs';
+import { CONTENT_SECURITY_POLICY } from '../src/layout.mjs';
 
 const NOTICE = 'https://operator.example/privacy', NONE = 'The operator has not published a privacy notice for this connector.';
 const LINK = '<a href="https://operator.example/privacy" rel="noopener noreferrer">Read the operator&#39;s privacy notice</a>'.replace('&#39;', "'");
@@ -11,7 +12,8 @@ const LINK = '<a href="https://operator.example/privacy" rel="noopener noreferre
 test('the sign-in page shows the notice and the operator\'s link above the pairing code, before any approval', async () => {
   const env = { ...environment(), PRIVACY_NOTICE_URL: NOTICE, OPERATOR_CONTACT: 'Example Operator, ops@operator.example' }, s = await signIn(env);
   assert.ok(s.html.includes(LINK));
-  assert.equal(s.headers.get('Content-Security-Policy'), "default-src 'none'; form-action 'self'");
+  assert.equal(s.headers.get('Content-Security-Policy'), CONTENT_SECURITY_POLICY);
+  assert.match(CONTENT_SECURITY_POLICY, /^default-src 'none'; form-action 'self'; style-src 'sha256-[A-Za-z0-9+\/]{43}='; font-src 'self'$/);
   assert.equal(s.headers.get('Referrer-Policy'), 'no-referrer');
   assert.equal(s.headers.get('Cache-Control'), 'no-store');
   assert.ok(s.html.includes('run by its operator (Example Operator, ops@operator.example), not by Capy or by the app you are connecting'));
