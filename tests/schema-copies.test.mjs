@@ -14,7 +14,7 @@ test('every table and index a plan fragment creates also exists in a fresh insta
     return db.prepare("SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").all().map(row => row.type + ' ' + row.name);
   };
   const fresh = objects('');
-  for (const fragment of ['identities-schema.sql', 'ownership-schema.sql', 'owned-creation-schema.sql', 'work-feedback-schema.sql', 'migrations/0005-indexes.sql', 'migrations/0006-bridge-posts.sql', 'migrations/0007-gateway-log.sql']) {
+  for (const fragment of ['identities-schema.sql', 'ownership-schema.sql', 'owned-creation-schema.sql', 'work-feedback-schema.sql', 'migrations/0005-indexes.sql', 'migrations/0006-bridge-posts.sql', 'migrations/0007-gateway-log.sql', 'migrations/0008-client-used.sql']) {
     assert.deepEqual(objects(read(fragment)), fresh, fragment + ' creates something schema.sql does not');
   }
 });

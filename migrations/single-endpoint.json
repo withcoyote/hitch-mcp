@@ -9,7 +9,8 @@
     "migrations/0004-requested-identity.sql",
     "migrations/0005-indexes.sql",
     "migrations/0006-bridge-posts.sql",
-    "migrations/0007-gateway-log.sql"
+    "migrations/0007-gateway-log.sql",
+    "migrations/0008-client-used.sql"
   ],
   "paths_relative_to": ".",
   "requires": [

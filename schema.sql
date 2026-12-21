@@ -1,5 +1,7 @@
 CREATE TABLE IF NOT EXISTS oauth_clients (
   id TEXT PRIMARY KEY, redirect_uris TEXT NOT NULL, created_at INTEGER NOT NULL);
+-- Clients that have turned a sign-in into tokens. Only a client missing here expires ten minutes after registering.
+CREATE TABLE IF NOT EXISTS oauth_client_use (client_id TEXT PRIMARY KEY, used_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS oauth_requests (
   id TEXT PRIMARY KEY, browser_hash TEXT NOT NULL, pairing_code TEXT NOT NULL UNIQUE,
   client_id TEXT NOT NULL, redirect_uri TEXT NOT NULL, state TEXT, code_challenge TEXT NOT NULL,

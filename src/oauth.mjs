@@ -123,14 +123,17 @@ export async function register(request, env, now = Date.now()) {
   if (!Array.isArray(uris) || !uris.length || uris.length > 5 || !clientProfile(uris, env)) return oauthError('invalid_redirect_uri');
   // Registration is open to anyone. Expiry, any necessary eviction, and admission happen in one
   // transaction so concurrent requests cannot overfill the cap or evict more clients than needed.
-  // A client holding an unexpired sign-in or token is never an eviction candidate.
+  // A client holding an unexpired sign-in or token is never an eviction candidate. Only a client that never completed
+  // a sign-in expires after ten minutes: apps keep their client id per connector, so one that has signed in stays
+  // registered after its connections are revoked or expire, and goes only to make room, after every never-used one.
   const id = 'client_' + randomToken(18);
-  const [, , , , admitted] = await env.DB.batch([
+  const [, , , , , admitted] = await env.DB.batch([
     env.DB.prepare('DELETE FROM oauth_requests WHERE expires_at <= ?').bind(now),
     env.DB.prepare('DELETE FROM oauth_tokens WHERE expires_at <= ?').bind(now),
-    env.DB.prepare('DELETE FROM oauth_clients WHERE created_at <= ? AND ' + UNUSED).bind(now - UNUSED_CLIENT_MS),
-    env.DB.prepare('DELETE FROM oauth_clients WHERE id = (SELECT id FROM oauth_clients WHERE ' + UNUSED +
-      ' ORDER BY created_at, rowid LIMIT 1) AND (SELECT count(*) FROM oauth_clients) >= ?').bind(MAX_CLIENTS),
+    env.DB.prepare('DELETE FROM oauth_clients WHERE created_at <= ? AND id NOT IN (SELECT client_id FROM oauth_client_use) AND ' + UNUSED).bind(now - UNUSED_CLIENT_MS),
+    env.DB.prepare('DELETE FROM oauth_clients WHERE id = (SELECT c.id FROM oauth_clients c LEFT JOIN oauth_client_use u ON u.client_id = c.id WHERE ' + UNUSED.replaceAll('id NOT IN', 'c.id NOT IN') +
+      ' ORDER BY u.used_at IS NOT NULL, coalesce(u.used_at, c.created_at), c.rowid LIMIT 1) AND (SELECT count(*) FROM oauth_clients) >= ?').bind(MAX_CLIENTS),
+    env.DB.prepare('DELETE FROM oauth_client_use WHERE client_id NOT IN (SELECT id FROM oauth_clients)'),
     env.DB.prepare('INSERT INTO oauth_clients (id, redirect_uris, created_at) SELECT ?, ?, ? WHERE (SELECT count(*) FROM oauth_clients) < ?')
       .bind(id, JSON.stringify(uris), now, MAX_CLIENTS),
   ]);
@@ -318,6 +321,8 @@ export async function token(request, env, now) {
     const [written] = await env.DB.batch([
       env.DB.prepare(fromCode).bind(accessHash, 'access', at, at + ACCESS_MS, codeHash, at, row.identity_id),
       env.DB.prepare(fromCode).bind(refreshHash, 'refresh', at, at + REFRESH_MS, codeHash, at, row.identity_id),
+      env.DB.prepare('INSERT INTO oauth_client_use (client_id, used_at) SELECT client_id, ? FROM oauth_tokens WHERE hash = ? ' +
+        'ON CONFLICT(client_id) DO UPDATE SET used_at = excluded.used_at').bind(at, refreshHash),
       spend,
     ]);
     return written.meta.changes === 1 ? tokens : oauthError('invalid_grant');
