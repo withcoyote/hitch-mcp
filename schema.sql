@@ -55,6 +55,13 @@ CREATE TABLE IF NOT EXISTS bridge_posts (
   message_id TEXT PRIMARY KEY, thread TEXT NOT NULL, identity_id TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS bridge_posts_created ON bridge_posts(created_at);
 
+-- Files uploaded through a project-limited connection, bound to the project they were declared for.
+-- Capy's file ids carry no project, so a restricted profile may attach a file only inside its own bound project.
+-- Kept thirty days.
+CREATE TABLE IF NOT EXISTS bridge_file_scopes (
+  file_id TEXT PRIMARY KEY, identity_id TEXT NOT NULL, project_id TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS bridge_file_scopes_created ON bridge_file_scopes(created_at);
+
 -- The owner's activity log that /owner/logs shows. Fixed labels and numbers only; kept fourteen days, at most 20,000 rows.
 CREATE TABLE IF NOT EXISTS gateway_log (
   id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL,

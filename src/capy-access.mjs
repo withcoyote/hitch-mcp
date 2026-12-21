@@ -2,10 +2,14 @@
 // These checks supplement the upstream principal's project permissions. Unknown resource
 // shapes and organization-wide surfaces fail closed for a project-limited identity.
 import { capy } from './capy.mjs';
+import { verifyFileScopes } from './file-scopes.mjs';
 import { filterProjectRows, projectAllowed } from './identities.mjs';
 import { toolResult } from './results.mjs';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,190}$/;
+const ATTACHMENTS = new Set(['issues.create', 'issues.update', 'issues.comment', 'messages.send']);
+const attachment = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value) &&
+  typeof value.fileId === 'string' && ID.test(value.fileId) && typeof value.name === 'string' && value.name.length >= 1 && value.name.length <= 1024;
 export class ProjectAccessError extends Error {
   constructor(reason = 'project_not_permitted') { super(reason); this.reason = reason; }
 }
@@ -42,6 +46,7 @@ export async function authorizeCapyOperation(env, operation, input) {
   const args = structuredClone(input), resources = [];
   if (!projectOperationOffered(env, operation)) refuse('operation_not_project_scoped');
   const restricted = restrictedIdentity(env);
+  if (restricted && operation === 'files.upload' && args.projectId == null) refuse('files_not_project_scoped');
   if (args.projectId != null) requireProject(env, args.projectId);
   if (restricted && operation === 'issues.list') {
     if (args.projectIds != null && (!Array.isArray(args.projectIds) || args.projectIds.some(id => !projectAllowed(env, id)))) refuse();
@@ -51,12 +56,24 @@ export async function authorizeCapyOperation(env, operation, input) {
   // A thread assignee is a reference to work in some project. It is checked but is not a fence key.
   const assignedThreads = restricted ? threadAssignees(args.assignees) : [];
   if (threadIds.length + assignedThreads.length > 20) refuse('work_resource_limit');
-  for (const id of new Set(threadIds)) resources.push(await resolveWorkResource(env, { kind: 'thread', id }));
+  let destination = null;
+  for (const id of new Set(threadIds)) {
+    const resource = await resolveWorkResource(env, { kind: 'thread', id });
+    resources.push(resource);
+    if (operation === 'messages.send' && id === args.threadId) destination = resource.project_id;
+  }
   for (const id of new Set(assignedThreads)) await resolveWorkResource(env, { kind: 'thread', id });
-  // A file id names no project, so a restricted identity cannot prove an attachment is its own.
-  if (restricted && args.files != null && (!Array.isArray(args.files) || args.files.length)) refuse('files_not_project_scoped');
   for (const id of new Set([args.code, args.parent, args.issue].filter(value => value != null))) {
-    resources.push(await resolveWorkResource(env, { kind: 'issue', id }));
+    const resource = await resolveWorkResource(env, { kind: 'issue', id });
+    resources.push(resource);
+    if ((operation === 'issues.update' || operation === 'issues.comment') && id === args.code) destination = resource.project_id;
+  }
+  if (operation === 'issues.create' && args.projectId != null) destination = args.projectId;
+  // Capy's file ids name no project. A restricted identity may attach only files it uploaded for the
+  // destination's own project; a file uploaded elsewhere or by another profile is refused before any write.
+  if (restricted && ATTACHMENTS.has(operation) && args.files != null && (!Array.isArray(args.files) || args.files.length)) {
+    if (!Array.isArray(args.files) || !args.files.every(attachment) || !destination ||
+        !await verifyFileScopes(env, args.files.map(file => file.fileId), destination)) refuse('files_not_project_scoped');
   }
   const creatingCrew = operation === 'threads.create' && Object.hasOwn(args, 'captainId');
   if (creatingCrew || (args.captainId && restricted)) {

@@ -32,7 +32,7 @@ export function fakeIdentityCapy(t) {
   const calls = [], callbacks = [], threads = new Map(), comments = new Map();
   let intercept;
   t.mock.method(globalThis, 'fetch', async (address, init = {}) => {
-    const url = new URL(address), body = init.body ? JSON.parse(init.body) : undefined;
+    const url = new URL(address), body = init.body ? (typeof init.body === 'string' ? JSON.parse(init.body) : init.body) : undefined;
     if (url.hostname !== 'api.capy.ai') {
       callbacks.push({ url: url.href, body, headers: init.headers });
       return body?.type === 'verification' ? Response.json({ challenge: body.challenge }) : new Response(null, { status: 202 });

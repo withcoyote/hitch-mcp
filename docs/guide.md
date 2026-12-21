@@ -96,6 +96,7 @@ Use [capy-agent-evals](../skills/capy-agent-evals/SKILL.md) for bounded sampling
 | To | Do this |
 |---|---|
 | Read or reply to a Captain | Use the Captain's `id` as `threadId` in `capy_messages_list` or `capy_message_send`. Replies default to `queue`, which waits for the thread's current work. `steer` lands at its next step. |
+| Upload and attach a file | `capy_file_upload` sends one file up to 1 MiB inline; `capy_files_prepare_upload` prepares larger files for the client to PUT. Pass the returned `fileId` in `files` on `capy_message_send`, `capy_issue_create`, `capy_issue_update` or `capy_issue_comment`. A project-limited connection must also pass `projectId` on the upload, matching the issue or thread's project; the file can be attached only to that project. |
 | Start a crew thread | Pass `captainId` to `capy_thread_create` for a Captain in the same project. The new thread reports to that Captain and inherits its visibility. Unavailable when `OWNERSHIP_ENABLED` is on. |
 | List threads or create one | `capy_threads_list` and `capy_thread_create` both require `projectId`. |
 | Choose a model or machine size | Offered only when [`CAPY_THREAD_CHOICE_ENABLED`](../INSTALL.md#choosing-a-model-and-machine-size) is set. `capy_thread_create` then accepts `model` (`modelId`, `reasoningMode`, and the `fast`, `pro` or `ultrafast` modes) and `machineSize`. A model, reasoning mode or mode that `capy_models_list` does not include for the same key is refused, and nothing is created. |

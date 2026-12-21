@@ -7,6 +7,7 @@ import { definition as threadMention, scanThreads, THREAD_EVENT, THREAD_SCOPE } 
 import { identityEnabled, identityId } from './identities.mjs';
 import { permittedCallback } from './callbacks.mjs';
 import { pruneBridgePosts } from './bridge-posts.mjs';
+import { pruneFileScopes } from './file-scopes.mjs';
 import { logEvent, pruneLog } from './gateway-log.mjs';
 
 const LIFETIME_MS = 60 * 60_000, RETAIN_MS = 7 * 24 * 60 * 60_000, LEASE_MS = 3 * 60_000, SCAN_MS = 40_000, SUBSCRIPTIONS = 4;
@@ -376,7 +377,7 @@ export async function tick(env, now = Date.now(), { expireOAuth = true } = {}) {
     ] : []),
     env.DB.prepare("DELETE FROM deliveries WHERE identity_id = ? AND state NOT IN ('pending', 'sending') AND updated_at <= ?").bind(identity, now - RETAIN_MS),
   ]);
-  if (expireOAuth) { await pruneBridgePosts(env, now); await pruneLog(env, now); }
+  if (expireOAuth) { await pruneBridgePosts(env, now); await pruneLog(env, now); await pruneFileScopes(env, now); }
   try { await scan(env, now); } catch {
     console.error(JSON.stringify({ event: 'scan_failed' }));
     await logEvent(env, { kind: 'scan', status: 'failed', reason: 'scan_failed', detail: 'stopped by an unexpected error', at: now });

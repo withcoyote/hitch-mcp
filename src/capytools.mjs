@@ -6,6 +6,7 @@ import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/server/valida
 import contract from '../contracts/contract.json' with { type: 'json' };
 import { projectOperationOffered, restrictedIdentity } from './capy-access.mjs';
 import { boundedText, unb64 } from './crypto.mjs';
+import { recordFileScopes } from './file-scopes.mjs';
 import { identityId } from './identities.mjs';
 import { failure, toolResult } from './results.mjs';
 import { recordBridgePost } from './bridge-posts.mjs';
@@ -65,6 +66,7 @@ export function threadChoiceEnabled(env) {
   } catch { return false; }
 }
 const CHOICE_NOTE = ' Optional model and machineSize choose what it runs on; a model is checked against capy_models_list first.';
+const FILES_NOTE = ' Pass projectId, the project this upload belongs to; the file can then be attached only to an issue, issue comment or thread message in that project.';
 const DOCK_INPUT = { ...ID_INPUT, description: 'An approved dock or pool ID from capy_docks_list. Omit to leave placement unchanged.' };
 // Keep the two workspace shapes from the reviewed contract. A paired device is distinct
 // from an organization dock. No bridge tool enumerates paths or pairs a new device.
@@ -268,6 +270,12 @@ function inputSchema(op) {
 // Derive both the advertised fields and the dispatch allowlist from the resolved identity.
 // Never mutate a cached schema shared by another connection.
 function configuredSchema(env, operation, schema) {
+  if (operation === 'files.upload') {
+    if (!restrictedIdentity(env)) return schema;
+    return { ...schema, properties: { ...schema.properties, projectId: { ...ID_INPUT,
+      description: 'The project this upload belongs to. The file can be attached only inside that project.' } },
+    required: [...new Set([...(schema.required ?? []), 'projectId'])] };
+  }
   if (operation !== 'threads.create' && operation !== 'automations.update') return schema;
   const targets = targetsEnabled(env);
   if (operation === 'automations.update') {
@@ -289,6 +297,7 @@ export function configuredCapyTool(env, tool) {
   const choice = operation === 'threads.create' && threadChoiceEnabled(env);
   if (inputSchema === tool.inputSchema && !choice) return tool;
   const description = operation === 'automations.update' ? tool.description + ' You can also select a dock or pool for future runs.'
+    : operation === 'files.upload' && restrictedIdentity(env) ? tool.description.replace(/(\. )(Permission:)/, '.' + FILES_NOTE + ' $2')
     : choice ? tool.description.replace(/(\. )(Permission:)/, '.' + CHOICE_NOTE + ' $2') : tool.description;
   return { ...tool, inputSchema, description };
 }
@@ -374,6 +383,12 @@ async function call(env, op, schema, input, context) {
     if (refused) return refused;
   }
   const args = structuredClone(input), field = MESSAGE_FIELD[op.operation_id];
+  const upload = op.operation_id === 'files.upload';
+  const uploadProject = upload && restrictedIdentity(env) ? args.projectId : null;
+  if (upload) {
+    if (restrictedIdentity(env) && (typeof uploadProject !== 'string' || !RESOURCE_ID.test(uploadProject))) return failure('files_not_project_scoped');
+    delete args.projectId;
+  }
   if (field) {
     args[field] = labelled(args[field], env.BRIDGE_PROFILE_NAME || env.TARGET[0].toUpperCase() + env.TARGET.slice(1), env.BRIDGE_PROFILE_LABEL === 'true');
     if (args[field] === null) return failure('assistant_identity_conflict');
@@ -396,7 +411,10 @@ async function call(env, op, schema, input, context) {
   const answer = await send(env, op.method, path + (query.size ? '?' + query : ''), op.body ? args : undefined);
   if (answer.failed) return answer.failed;
   if (op.operation_id === 'messages.send') await recordBridgePost(env, input.threadId, answer.data?.id);
-  if (op.operation_id === 'files.upload' && !(Array.isArray(answer.data?.targets) && answer.data.targets.every(storage))) return failure('unsafe_upload_target');
+  if (upload) {
+    if (!(Array.isArray(answer.data?.targets) && answer.data.targets.every(storage))) return failure('unsafe_upload_target');
+    if (restrictedIdentity(env) && !await recordFileScopes(env, answer.data.targets.map(target => target.fileId), uploadProject)) return failure('files_not_project_scoped');
+  }
   if (!op.selectResult) return toolResult(answer.data);
   const selected = answer.data && typeof answer.data === 'object' && !Array.isArray(answer.data) ? op.selectResult(answer.data, input, env) : null;
   return selected === null ? failure('unverifiable_answer', op.method === 'GET' ? {} : { writeMayHaveSucceeded: true }) : toolResult(selected);
@@ -406,6 +424,8 @@ async function call(env, op, schema, input, context) {
 // answers with the file id only once storage has accepted them.
 async function upload(env, args) {
   if (!env.CAPY_API_KEY) return failure('bridge_has_no_capy_key');
+  const restricted = restrictedIdentity(env), projectId = restricted ? args.projectId : null;
+  if (restricted && (typeof projectId !== 'string' || !RESOURCE_ID.test(projectId))) return failure('files_not_project_scoped');
   let bytes;
   try {
     if ('base64' in args && (!/^[A-Za-z0-9+/]*={0,2}$/.test(args.base64) || args.base64.length % 4)) throw new Error();
@@ -416,6 +436,7 @@ async function upload(env, args) {
   if (prepared.failed) return prepared.failed;
   const targets = prepared.data?.targets, target = Array.isArray(targets) && targets.length === 1 && targets[0];
   if (!target || !storage(target)) return failure('unsafe_upload_target');
+  if (restricted && !await recordFileScopes(env, [target.fileId], projectId)) return failure('files_not_project_scoped');
   let stored;
   try {
     // The length is the body's own; the key is never sent to storage.
