@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { environment } from './d1.mjs';
-import { approve, approvedCode, call, ORIGIN, REDIRECT, registerClient, rpc, signIn, tokens } from './helpers.mjs';
+import { approve, approvedCode, call, ORIGIN, REDIRECT, registerClient, rpc, rpcRequest, signIn, tokens } from './helpers.mjs';
 import { MAX_CLIENTS } from '../src/oauth.mjs';
 
 test('publishes the discovery documents ChatGPT reads', async () => {
@@ -129,6 +129,36 @@ test('exchanges the code once, with the right verifier only', async () => {
   const code = new URL((await call(env, '/authorize/continue?request=' + s.request, { headers: { Cookie: s.cookie } })).headers.get('Location')).searchParams.get('code');
   const wrong = await call(env, '/token', { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: 'z'.repeat(50), client_id: s.clientId, redirect_uri: REDIRECT }) });
   assert.equal((await wrong.json()).error, 'invalid_grant');
+});
+
+test('a redirect address with an empty query or fragment is not registered', async () => {
+  for (const suffix of ['?', '#']) {
+    assert.equal((await registerClient(environment(), REDIRECT + suffix)).status, 400, suffix);
+    const listed = { ...environment(), OAUTH_REDIRECT_URIS: 'https://client.example/cb' + suffix };
+    assert.equal((await registerClient(listed, 'https://client.example/cb')).status, 400, 'listed ' + suffix);
+  }
+});
+
+test('a PKCE verifier outside RFC 7636 redeems nothing, even when it matches the challenge', async () => {
+  const env = environment();
+  for (const verifier of ['', 'v'.repeat(42), 'v'.repeat(129), 'v'.repeat(49) + '+']) {
+    const s = await signIn(env, verifier);
+    await approve(env, s.pairing);
+    const code = new URL((await call(env, '/authorize/continue?request=' + s.request, { headers: { Cookie: s.cookie } })).headers.get('Location')).searchParams.get('code');
+    const response = await call(env, '/token', { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', code,
+      code_verifier: verifier, client_id: s.clientId, redirect_uri: REDIRECT }) });
+    assert.deepEqual([response.status, (await response.json()).error], [400, 'invalid_grant'], JSON.stringify(verifier));
+  }
+  assert.ok((await tokens(env, 'v'.repeat(43))).body.access_token);
+});
+
+test('the bearer scheme is matched without regard to case', async () => {
+  const env = environment(), { body } = await tokens(env);
+  for (const scheme of ['bearer', 'BEARER']) {
+    const init = rpcRequest(body.access_token, 'tools/list');
+    const response = await call(env, '/mcp', { ...init, headers: { ...init.headers, Authorization: scheme + ' ' + body.access_token } });
+    assert.equal(response.status, 200, scheme);
+  }
 });
 
 test('the MCP endpoint refuses callers without a live token and tells them where to sign in', async () => {

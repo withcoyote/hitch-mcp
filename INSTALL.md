@@ -220,7 +220,7 @@ Sign-in is accepted only from client apps whose redirect address the Worker reco
 
 To admit another standards-following remote MCP client, list its exact OAuth redirect address in `OAUTH_REDIRECT_URIS`, comma-separated, at most eight:
 
-- A hosted client: its full `https://` address on a named host, with no port, query or fragment. Only that exact address is accepted; there are no wildcards.
+- A hosted client: its full `https://` address on a named host, with no port, query or fragment (not even a trailing `?` or `#`). Only that exact address is accepted; there are no wildcards.
 - A desktop client that listens on your own machine: `http://127.0.0.1/<path>` or `http://[::1]/<path>`, written without a port. Any port except 0 is then accepted on that address and path, because such clients pick a port when they start. The name `localhost` is not accepted; use the address. No desktop client has been tried, so treat this as untested.
 
 Take the address from the client's documentation or from the error it shows when sign-in is refused. An entry the Worker cannot accept, or one on a built-in app's host, switches sign-in off for every client until it is corrected, so a typing mistake cannot widen access.

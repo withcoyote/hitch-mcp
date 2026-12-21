@@ -63,7 +63,7 @@ const loopback = url => url.protocol === 'http:' && LOOPBACK.has(url.hostname);
 const HOSTNAME = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const hosted = url => url.protocol === 'https:' && HOSTNAME.test(url.hostname);
 const builtIn = url => ['chatgpt.com', 'claude.ai'].some(host => url.hostname === host || url.hostname.endsWith('.' + host));
-const plain = (url, value) => url.href === value && !url.search && !url.hash && !url.username && !url.password;
+const plain = (url, value) => url.href === value && !/[?#]/.test(value) && !url.username && !url.password;
 function extraRedirects(env) {
   const listed = String(env?.OAUTH_REDIRECT_URIS ?? '').split(',').map(part => part.trim()).filter(Boolean);
   if (!listed.length) return [];
@@ -294,11 +294,11 @@ export async function token(request, env, now) {
   // (tick with expireOAuth) and /register delete expired rows.
 
   if (form.get('grant_type') === 'authorization_code') {
-    const codeHash = await sha256hex(form.get('code') ?? '');
+    const codeHash = await sha256hex(form.get('code') ?? ''), verifier = form.get('code_verifier') ?? '';
     const row = await env.DB.prepare('SELECT r.*, gi.identity_id, c.redirect_uris FROM oauth_requests r LEFT JOIN oauth_grant_identities gi ON gi.grant_id = r.id ' +
       'LEFT JOIN oauth_clients c ON c.id = r.client_id WHERE r.code_hash = ?').bind(codeHash).first();
     const valid = row && row.approved === 1 && row.expires_at > clock() && row.client_id === clientId && row.redirect_uri === form.get('redirect_uri') &&
-      b64url(await sha256(form.get('code_verifier') ?? '')) === row.code_challenge && resolveProfile(env, row.identity_id) &&
+      /^[A-Za-z0-9._~-]{43,128}$/.test(verifier) && b64url(await sha256(verifier)) === row.code_challenge && resolveProfile(env, row.identity_id) &&
       signInAdmitted(row.redirect_uris, row.redirect_uri, env);
     const spend = env.DB.prepare('DELETE FROM oauth_requests WHERE code_hash = ?').bind(codeHash);
     // A code presented with the wrong details is spent as well, so it cannot be tried again. An unknown code has nothing to spend.
@@ -360,7 +360,7 @@ export async function token(request, env, now) {
 // arrives. A live refresh token alone cannot authorize a tool call.
 export async function grantOf(request, env, now) {
   const clock = () => now ?? Date.now();
-  const bearer = /^Bearer ([A-Za-z0-9_-]{20,200})$/.exec(request.headers.get('Authorization') ?? '')?.[1];
+  const bearer = /^Bearer ([A-Za-z0-9_-]{20,200})$/i.exec(request.headers.get('Authorization') ?? '')?.[1];
   if (!bearer) return null;
   const hash = await sha256hex(bearer);
   const lookup = () => env.DB.prepare(`SELECT t.grant_id, t.client_id, gi.identity_id, t.expires_at, c.redirect_uris
