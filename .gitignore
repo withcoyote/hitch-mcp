@@ -2,8 +2,10 @@ node_modules/
 dist/
 .wrangler/
 wrangler.jsonc
+wrangler.json
 wrangler.toml
 .dev.vars
+.dev.vars.*
 .env
 .env.*
 *.pem

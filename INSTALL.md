@@ -48,7 +48,7 @@ The Worker's Capy tools are built from Capy's published API description. That de
 cp wrangler.example.jsonc wrangler.jsonc
 ```
 
-This step is required: every later Wrangler command reads `wrangler.jsonc`. It is ignored by git. You replace its example values in steps 5 to 7.
+This step is required: every later Wrangler command reads `wrangler.jsonc`. It is ignored by git, as are `wrangler.json`, `.dev.vars` and `.dev.vars.<env>`. You replace its example values in steps 5 to 7.
 
 ### Try it locally (optional)
 
