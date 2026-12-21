@@ -80,7 +80,7 @@ test('old Capy write tool cannot bypass ownership, another chat, or another prin
   const writes = f.calls.filter(x => x.method === 'POST');
   assert.equal(writes.length, 1);
   assert.equal(writes[0].auth, 'Bearer test_tundra_crew');
-  assert.match(writes[0].body.text, /^\[Tundra Crew · assistant\]/);
+  assert.equal(writes[0].body.text, input.text, 'sent as written: the Capy author already says who it is');
   assert.ok(!('bridge_owner' in writes[0].body));
   assert.ok(!JSON.stringify(writes).includes(a.worker_token));
   assert.equal((await crew.tool('capy_message_send', { ...input, bridge_owner: proof(a) })).structuredContent.duplicate, true);
