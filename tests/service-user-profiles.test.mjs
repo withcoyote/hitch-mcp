@@ -98,14 +98,14 @@ const held = () => ({ lease: 'lease_test', deadline: Date.now() + 60_000 });
 
 test('a service-user profile does not ask Capy for issues assigned to or mentioning it', async t => {
   const urls = recordingCapy(t), env = configured(), heron = selected(env, 'heron');
-  const result = await scanIssues(heron, [], Date.now(), held()).catch(e => e);
-  assert.ok(!(result instanceof Error) || !/assignee|mentioned/.test(String(result)), String(result));
+  const result = await scanIssues(heron, [], Date.now(), held());
+  assert.deepEqual(result, { checked: 0, woke: 0, complete: true });
   assert.deepEqual(urls.filter(u => u.pathname.endsWith('/issues')), [], 'no issue listing for a service user');
 });
 
 test('a member profile still lists its assigned and mentioned issues', async t => {
   const urls = recordingCapy(t), env = configured(), kiwi = selected(env, 'kiwi');
-  await scanIssues(kiwi, [], Date.now(), held()).catch(() => {});
+  assert.deepEqual(await scanIssues(kiwi, [], Date.now(), held()), { checked: 0, woke: 0, complete: true });
   const fields = urls.filter(u => u.pathname.endsWith('/issues')).map(u => ['assignee', 'mentioned'].find(f => u.searchParams.get(f) === 'user_kiwi'));
   assert.deepEqual(fields, ['assignee', 'mentioned']);
 });
