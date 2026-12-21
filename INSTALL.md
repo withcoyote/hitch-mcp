@@ -174,6 +174,7 @@ Approving grants that connection ordinary Capy writes as well as reads, with the
 | `BRIDGE_PROFILE_NAME` | the name the agent's messages are labelled with; default is `TARGET` with a capital letter |
 | `CAPY_OPTIONAL_WRITES` | names of newer Capy write tools to list; default none |
 | `CAPY_EXECUTION_TARGETS_ENABLED` | Set to the string `"true"` to let approved clients [choose where work runs](#choosing-where-work-runs). Off by default. |
+| `CAPY_THREAD_CHOICE_ENABLED` | lets `capy_thread_create` [choose a model and cloud machine size](#choosing-a-model-and-machine-size). `"true"` allows every profile; a JSON array of profile IDs, such as `["legacy", "kiwi_crew"]`, allows only those. Off by default |
 | `CAPY_USAGE_ENABLED`, `RESOURCE_PLANNING_ENABLED`, `BRIDGE_PROFILE_ENABLED` | extra read-only tools; default off |
 | `OAUTH_CLIENTS` | which built-in client apps may sign in: `chatgpt`, `claude` or both, comma-separated. Unset or blank means ChatGPT only, which is how the example ships; set `chatgpt,claude` to admit Claude. A name it does not know switches sign-in off for everyone |
 | `OAUTH_REDIRECT_URIS` | further sign-in redirect addresses you admit for another MCP client; default none. See Claude and other MCP clients below |
@@ -196,6 +197,15 @@ For a new thread, add **one** of these fields to `capy_thread_create`, or omit b
 Replace the example ID with the chosen ID. For a linked workspace, use `"kind": "linked"` and supply `root`. Connections limited to specific projects by the bridge cannot select a machine. Capy's own access checks still apply.
 
 Changing an existing automation's `dock` also requires `capy_automation_update` in `CAPY_OPTIONAL_WRITES`. Leave that write disabled unless you want clients to change future runs.
+
+## Choosing a model and machine size
+
+By default `capy_thread_create` has no `model` or `machineSize` field: a new thread runs on the key's default model and the project's machine size. Both choices can spend more, a model billed to Capy credits or a larger machine up to `bigguy`, so they are offered only when you set `CAPY_THREAD_CHOICE_ENABLED`:
+
+- `"true"` offers both fields to every profile, including project-limited profiles and Capy service users.
+- A JSON array of profile IDs from `BRIDGE_IDENTITIES_JSON` offers them only to those profiles. A single-key install without `BRIDGE_IDENTITIES_JSON` is the profile `legacy`.
+
+Any other value, including `"TRUE"`, a JSON object or invalid JSON, leaves the choice off. With the choice on, a requested model is checked against `capy_models_list` for the same key before anything is created. Redeploy and refresh the client's tool list after changing the setting. This setting is separate from `CAPY_EXECUTION_TARGETS_ENABLED`, which chooses a dock or paired device. Capy's own plan limits still apply.
 
 ## Code reviews
 

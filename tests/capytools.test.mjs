@@ -30,6 +30,7 @@ const CURRENT_WRITES = ['capy_automation_update', 'capy_automation_run_cancel', 
 // A Worker set up as Tundra's is, with all five newer writes switched on. Without it a Worker has none of them.
 const WRITER = { CAPY_OPTIONAL_WRITES: CURRENT_WRITES.join(',') };
 const TARGETS = { CAPY_EXECUTION_TARGETS_ENABLED: 'true' };
+const CHOICE = { CAPY_THREAD_CHOICE_ENABLED: 'true' };
 
 // A connected bridge whose stand-in Capy records every request and answers with w.answer.
 async function bridge(t, target = 'kiwi', settings = {}) {
@@ -508,7 +509,7 @@ test('fields the agent may not set are absent from each tool, refused through MC
     assert.equal((await w.direct(name, base)).isError, undefined, name + ' without them goes through');
   }
   assert.deepEqual(listed.find(tool => tool.name === 'capy_message_send').inputSchema.properties.delivery.enum, ['queue', 'steer']);
-  assert.deepEqual(Object.keys(listed.find(tool => tool.name === 'capy_thread_create').inputSchema.properties).sort(), ['captainId', 'machineSize', 'message', 'model', 'projectId', 'requestId', 'title']);
+  assert.deepEqual(Object.keys(listed.find(tool => tool.name === 'capy_thread_create').inputSchema.properties).sort(), ['captainId', 'message', 'projectId', 'requestId', 'title']);
   assert.deepEqual(Object.keys(listed.find(tool => tool.name === 'capy_message_send').inputSchema.properties).sort(), ['clientKey', 'delivery', 'files', 'text', 'threadId']);
   assert.equal(w.sent.length, GATED.length, 'only the calls without a gated field reached Capy');
   assert.equal((await w.direct('capy_message_send', { threadId: 'jam_1', text: 'hi', clientKey: 'k' })).isError, undefined);
@@ -516,7 +517,7 @@ test('fields the agent may not set are absent from each tool, refused through MC
 });
 
 test('a new thread may name a model, reasoning mode, modes and machine size, each checked before anything is created', async t => {
-  const w = await bridge(t), base = { requestId: 'r', projectId: 'project_1', message: 'go' };
+  const w = await bridge(t, 'kiwi', CHOICE), base = { requestId: 'r', projectId: 'project_1', message: 'go' };
   const catalog = { items: [{ id: 'anthropic/model-a', name: 'A', billing: 'private seat', route: 'member_seat', reasoningModes: ['low', 'high'], fast: true, pro: false, ultrafast: false }],
     default: { modelId: 'anthropic/model-a', source: 'org', skipped: [] } };
   let models = () => Response.json(catalog);
@@ -558,6 +559,31 @@ test('a new thread may name a model, reasoning mode, modes and machine size, eac
     assert.deepEqual(refused.structuredContent.error, { code: 'model_check_unavailable' });
   }
   assert.ok(w.sent.every(request => request.path === '/api/v1/models'), 'an unconfirmed model creates nothing');
+});
+
+test('a model or machine size is neither offered nor sent unless the operator allows the choice', async t => {
+  const base = { requestId: 'r', projectId: 'project_1', message: 'go' };
+  for (const setting of [undefined, 'false', 'TRUE', true, '["kiwi"]', '{"legacy":true}', '[']) {
+    const w = await bridge(t, 'kiwi', { CAPY_THREAD_CHOICE_ENABLED: setting });
+    w.answer = () => Response.json({ id: 'jam_new' });
+    const tool = (await w.listed()).find(tool => tool.name === 'capy_thread_create');
+    assert.ok(!('model' in tool.inputSchema.properties) && !('machineSize' in tool.inputSchema.properties), String(setting));
+    assert.doesNotMatch(tool.description, /machineSize/);
+    for (const extra of [{ machineSize: 'bigguy' }, { model: { modelId: 'anthropic/model-a' } }]) {
+      assert.equal(error(await w.tool('capy_thread_create', { ...base, ...extra })).code, 'invalid_arguments', String(setting));
+      assert.equal((await w.direct('capy_thread_create', { ...base, ...extra })).structuredContent.error.code, 'field_not_permitted', String(setting));
+    }
+    assert.equal(w.sent.length, 0, 'nothing reaches Capy');
+  }
+  for (const setting of ['true', '["legacy"]']) {
+    const w = await bridge(t, 'kiwi', { CAPY_THREAD_CHOICE_ENABLED: setting });
+    w.answer = () => Response.json({ id: 'jam_new' });
+    const tool = (await w.listed()).find(tool => tool.name === 'capy_thread_create');
+    assert.ok('model' in tool.inputSchema.properties && 'machineSize' in tool.inputSchema.properties, setting);
+    assert.match(tool.description, /Optional model and machineSize choose what it runs on/);
+    assert.equal((await w.tool('capy_thread_create', { ...base, machineSize: 'large' })).result.isError, undefined, setting);
+    assert.equal(w.sent.at(-1).body.machineSize, 'large');
+  }
 });
 
 test('an issue comment, a new issue and an issue update may carry uploaded files', async t => {
@@ -756,7 +782,7 @@ test('the log names the tool and how it went, and nothing that was sent or retur
 });
 
 test('a reasoning mode newer than the pinned description neither breaks model checks nor is offered', async t => {
-  const w = await bridge(t), base = { requestId: 'r', projectId: 'project_1', message: 'go' };
+  const w = await bridge(t, 'kiwi', CHOICE), base = { requestId: 'r', projectId: 'project_1', message: 'go' };
   const model = (id, reasoningModes) => ({ id, name: id, route: 'member_seat', reasoningModes, fast: false, pro: false, ultrafast: false });
   const catalog = { items: [model('anthropic/model-a', ['high', 'future-mode']), model('openai/model-b', ['extra-high'])], default: null };
   w.answer = request => request.path === '/api/v1/models' ? Response.json(catalog) : Response.json({ id: 'jam_new' });

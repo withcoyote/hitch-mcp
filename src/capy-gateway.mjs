@@ -1,6 +1,6 @@
 // All ordinary Capy tools pass through the same identity/project/ownership boundary.
 // Callers cannot bypass an owned work item's fence by using the older message/update tool.
-import { capyOperation, checkModel, configuredCapyTool, failure, MODEL_CHECKED } from './capytools.mjs';
+import { capyOperation, checkModel, configuredCapyTool, failure, MODEL_CHECKED, threadChoiceEnabled } from './capytools.mjs';
 import { authorizeCapyOperation, filterCapyResult, projectOperationOffered, ProjectAccessError, restrictedIdentity } from './capy-access.mjs';
 import { OwnershipError, ownershipProofSchema, runOwnedMutation } from './ownership.mjs';
 import { identityEnabled, resolveIdentityEnvironment } from './identities.mjs';
@@ -60,6 +60,7 @@ export function guardedCapyTools(env, tools) {
           if (creates && crew) return failure('ownership_creation_parent_not_supported');
           // The model is checked before any ownership intent and before the grant is rechecked,
           // so a sign-in revoked during the catalog read sends nothing.
+          if (op === 'threads.create' && (Object.hasOwn(input, 'model') || Object.hasOwn(input, 'machineSize')) && !threadChoiceEnabled(e)) return failure('field_not_permitted');
           const selectsModel = op === 'threads.create' && Object.hasOwn(input, 'model') && !!e.CAPY_API_KEY;
           if (selectsModel) {
             const refused = await checkModel(e, input.model);

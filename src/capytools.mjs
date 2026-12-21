@@ -6,6 +6,7 @@ import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/server/valida
 import contract from '../contracts/contract.json' with { type: 'json' };
 import { projectOperationOffered, restrictedIdentity } from './capy-access.mjs';
 import { boundedText, unb64 } from './crypto.mjs';
+import { identityId } from './identities.mjs';
 import { failure, toolResult } from './results.mjs';
 import { recordBridgePost } from './bridge-posts.mjs';
 
@@ -54,6 +55,16 @@ export const OPERATIONS = new Set([
 const ID_INPUT = { type: 'string', pattern: RESOURCE_ID.source };
 const isId = value => typeof value === 'string' && RESOURCE_ID.test(value);
 const targetsEnabled = env => env.CAPY_EXECUTION_TARGETS_ENABLED === 'true' && !restrictedIdentity(env);
+// Choosing a new thread's model or cloud machine size can spend Capy credits or larger machines, so the operator opts in:
+// "true" for every profile, or a JSON array of the profile IDs that may choose. Anything else leaves both fields out.
+export function threadChoiceEnabled(env) {
+  if (env.CAPY_THREAD_CHOICE_ENABLED === 'true') return true;
+  try {
+    const ids = JSON.parse(env.CAPY_THREAD_CHOICE_ENABLED);
+    return Array.isArray(ids) && ids.includes(identityId(env));
+  } catch { return false; }
+}
+const CHOICE_NOTE = ' Optional model and machineSize choose what it runs on; a model is checked against capy_models_list first.';
 const DOCK_INPUT = { ...ID_INPUT, description: 'An approved dock or pool ID from capy_docks_list. Omit to leave placement unchanged.' };
 // Keep the two workspace shapes from the reviewed contract. A paired device is distinct
 // from an organization dock. No bridge tool enumerates paths or pairs a new device.
@@ -263,8 +274,10 @@ function configuredSchema(env, operation, schema) {
     return targets ? { ...schema, properties: { ...schema.properties, dock: DOCK_INPUT },
       anyOf: [...schema.anyOf, { required: ['dock'] }] } : schema;
   }
-  if (!targets && env.OWNERSHIP_ENABLED !== 'true') return schema;
+  const choice = threadChoiceEnabled(env);
+  if (!targets && env.OWNERSHIP_ENABLED !== 'true' && choice) return schema;
   const properties = { ...schema.properties };
+  if (!choice) { delete properties.model; delete properties.machineSize; }
   // Creation under an existing parent is outside the current ownership protocol.
   if (env.OWNERSHIP_ENABLED === 'true') delete properties.captainId;
   if (targets) return { ...schema, properties: { ...properties, dock: DOCK_INPUT, device: DEVICE_INPUT }, not: { required: ['dock', 'device'] } };
@@ -273,8 +286,10 @@ function configuredSchema(env, operation, schema) {
 
 export function configuredCapyTool(env, tool) {
   const operation = capyOperation(tool.name), inputSchema = configuredSchema(env, operation, tool.inputSchema);
-  if (inputSchema === tool.inputSchema) return tool;
-  const description = operation === 'automations.update' ? tool.description + ' You can also select a dock or pool for future runs.' : tool.description;
+  const choice = operation === 'threads.create' && threadChoiceEnabled(env);
+  if (inputSchema === tool.inputSchema && !choice) return tool;
+  const description = operation === 'automations.update' ? tool.description + ' You can also select a dock or pool for future runs.'
+    : choice ? tool.description.replace(/(\. )(Permission:)/, '.' + CHOICE_NOTE + ' $2') : tool.description;
   return { ...tool, inputSchema, description };
 }
 
@@ -410,7 +425,7 @@ async function upload(env, args) {
 
 const NOTES = {
   'files.upload': 'For a file too large for capy_file_upload: answers with a url per file, to which you PUT the bytes with exactly the declared Content-Type and Content-Length and no Authorization header. The bridge does not see that PUT and cannot confirm it. ',
-  'threads.create': 'Starts new work. Use a unique requestId and reuse it only for the same request. Optional model and machineSize choose what it runs on; a model is checked against capy_models_list first. ',
+  'threads.create': 'Starts new work. Use a unique requestId and reuse it only for the same request. ',
   'captains.get': 'The Captain’s id is its conversation threadId. Check needsYou and ask for pending requests. ',
   'messages.list': 'Use the Captain’s ID as threadId for its conversation. Without a cursor this starts at the oldest page. Pass cursor as after to read newer messages or beforeCursor as before for older ones. Null ends paging. If the cursor repeats, pause until messages settle. ',
   'messages.send': 'To continue a Captain’s conversation, use its ID as threadId. Use the same clientKey only for an identical send. Attach a file with files: [{ fileId, name }] after uploading it. ',

@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { identityEnvironment, fakeIdentityCapy, connection, HARBOR } from './identity-fixtures.mjs';
+import { identityEnvironment as fixture, fakeIdentityCapy, connection, HARBOR } from './identity-fixtures.mjs';
+
+const identityEnvironment = ownership => ({ ...fixture(ownership), CAPY_THREAD_CHOICE_ENABLED: 'true' });
 
 const catalog = { items: [{ id: 'anthropic/model-a', name: 'A', route: 'member_seat', reasoningModes: ['high'], fast: true, pro: false, ultrafast: false }],
   default: { modelId: 'anthropic/model-a', source: 'org' } };
@@ -56,5 +58,23 @@ test('an owned thread create with an unlisted model is refused before any owners
     model: { modelId: 'anthropic/model-z' }, bridge_owner: { worker_id: worker.worker_id, worker_token: worker.worker_token, request_id: 'create-2' } });
   assert.deepEqual(answer.structuredContent.error, { code: 'invalid_arguments', reason: 'model_not_available' });
   assert.equal(posts(f).length, 0);
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM ownership_creations').first()).n, 0);
+});
+
+test('the thread choice can be allowed for named profiles only, and a refused choice reads nothing and records nothing', async t => {
+  const env = { ...fixture(true), CAPY_THREAD_CHOICE_ENABLED: '["kiwi_crew"]' }, f = fakeIdentityCapy(t);
+  const kiwi = await connection(env, 'kiwi_crew'), crew = await connection(env, 'tundra_crew');
+  f.intercept(call => call.path === '/api/v1/models' ? Response.json(catalog)
+    : call.method === 'POST' && call.path === '/api/v1/threads' ? Response.json({ id: 'thread_created', projectId: HARBOR }) : null);
+  const fields = async c => Object.keys((await c.catalog()).find(tool => tool.name === 'capy_thread_create').inputSchema.properties);
+  assert.ok((await fields(kiwi)).includes('machineSize'));
+  assert.ok(!(await fields(crew)).includes('machineSize') && !(await fields(crew)).includes('model'));
+  const worker = (await crew.tool('bridge_worker_register', { name: 'Build', role: 'orchestrator' })).structuredContent;
+  for (const extra of [{ model: { modelId: 'anthropic/model-a' } }, { machineSize: 'bigguy' }]) {
+    const answer = await crew.tool('capy_thread_create', { projectId: HARBOR, requestId: 'create-3', message: 'Build', ...extra,
+      bridge_owner: { worker_id: worker.worker_id, worker_token: worker.worker_token, request_id: 'create-3' } });
+    assert.equal(answer.isError, true);
+  }
+  assert.equal(f.calls.length, 0, 'no catalog read and no create');
   assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM ownership_creations').first()).n, 0);
 });
