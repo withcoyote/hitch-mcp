@@ -11,9 +11,9 @@ import { scanIssues } from '../src/issues.mjs';
 const HARBOR = 'project_01EXAMPLE00000000000000001';
 const profiles = () => ({
   kiwi: { name: 'Kiwi', credential_binding: 'CAPY_KIWI_API_KEY', actor_id: 'user_kiwi', target: 'kiwi', project_ids: '*', enabled: true },
-  heron: { name: 'Heron', credential_binding: 'CAPY_HERON_API_KEY', actor_id: 'svc_heron', actor_kind: 'service',
+  heron: { name: 'Heron', credential_binding: 'CAPY_HERON_API_KEY', actor_id: 'service_heron', actor_kind: 'service',
     target: 'heron', project_ids: [HARBOR], enabled: true },
-  wren: { name: 'Wren', credential_binding: 'CAPY_WREN_API_KEY', actor_id: 'svc_wren', actor_kind: 'service',
+  wren: { name: 'Wren', credential_binding: 'CAPY_WREN_API_KEY', actor_id: 'service_wren', actor_kind: 'service',
     target: 'heron', project_ids: [HARBOR], enabled: true },
 });
 function configured(mutate = () => {}) {
@@ -29,7 +29,7 @@ test('a profile without actor_kind is a member, and actor_kind "service" marks a
   assert.equal(resolveProfile(env, 'kiwi').actorKind, 'user');
   assert.equal(resolveProfile(env, 'heron').actorKind, 'service');
   const heron = selected(env, 'heron'), kiwi = selected(env, 'kiwi');
-  assert.equal(heron.ACTOR_ID, 'svc_heron');
+  assert.equal(heron.ACTOR_ID, 'service_heron');
   assert.equal(heron.ACTOR_KIND, 'service');
   assert.equal(heron.CAPY_API_KEY, 'heron_test');
   assert.equal(heron.CAPY_KIWI_API_KEY, undefined, 'a service profile gets only its own key');
@@ -59,26 +59,29 @@ test('a selected environment whose kind was changed afterwards is no longer enab
 });
 
 test('the legacy single-key setup can be a service user through ACTOR_KIND', () => {
-  const legacy = { DB: database(), TARGET: 'kiwi', ACTOR_ID: 'svc_legacy', ACTOR_KIND: 'service', CAPY_API_KEY: 'legacy_test' };
-  assert.deepEqual(configuredBridgeActors(legacy), [{ kind: 'service', id: 'svc_legacy' }]);
+  const legacy = { DB: database(), TARGET: 'kiwi', ACTOR_ID: 'service_legacy', ACTOR_KIND: 'service', CAPY_API_KEY: 'legacy_test' };
+  assert.deepEqual(configuredBridgeActors(legacy), [{ kind: 'service', id: 'service_legacy' }]);
   assert.equal(resolveProfile(legacy, 'legacy').actorKind, 'service');
   assert.equal(resolveProfile({ ...legacy, ACTOR_KIND: 'robot' }, 'legacy'), null);
   assert.equal(resolveProfile({ ...legacy, ACTOR_KIND: undefined }, 'legacy').actorKind, 'user');
 });
 
-test('bridge authorship matches the configured kind as well as the id', () => {
+test('bridge authorship recognises a service user the way Capy reports it: kind "user" with a service_ id', () => {
   const env = configured();
-  assert.deepEqual([...configuredBridgeActors(env)].map(a => a.kind + ':' + a.id), ['user:user_kiwi', 'service:svc_heron', 'service:svc_wren']);
-  assert.deepEqual([...configuredBridgeActorIds(env)], ['user_kiwi', 'svc_heron', 'svc_wren']);
-  assert.equal(isBridgeActor(env, { kind: 'service', id: 'svc_heron' }), true);
-  assert.equal(isBridgeActor(env, { kind: 'user', id: 'svc_heron' }), false, 'a member with the same id is someone else');
-  assert.equal(isBridgeActor(env, { kind: 'service', id: 'user_kiwi' }), false);
-  assert.equal(isBridgeActor(env, { kind: 'thread', id: 'svc_heron' }), false);
-  assert.equal(isBridgeAuthored(env, { author: { kind: 'service', id: 'svc_wren' }, source: 'user' }), true);
-  assert.equal(isBridgeAuthored(env, { author: { kind: 'user', id: 'svc_wren' }, source: 'user' }), false);
-  assert.equal(isBridgeAuthored(env, { author: { kind: 'service', id: 'svc_someone_else' }, source: 'user' }), false);
-  assert.equal(isBridgeAuthored(env, { authorId: 'user_kiwi', source: 'user' }), true, 'top-level ids still mean a member');
-  assert.equal(isBridgeAuthored(env, { authorId: 'svc_heron', source: 'user' }), false);
+  assert.deepEqual([...configuredBridgeActors(env)].map(a => a.kind + ':' + a.id), ['user:user_kiwi', 'service:service_heron', 'service:service_wren']);
+  assert.deepEqual([...configuredBridgeActorIds(env)], ['user_kiwi', 'service_heron', 'service_wren']);
+  // Capy's published IssueActorEncoded has kinds "user" and "thread"; a service user's id starts with service_.
+  assert.equal(isBridgeActor(env, { kind: 'user', id: 'service_heron' }), true);
+  assert.equal(isBridgeActor(env, { kind: 'service', id: 'service_heron' }), true, 'a later "service" kind is accepted for a service profile');
+  assert.equal(isBridgeActor(env, { kind: 'service', id: 'user_kiwi' }), false, 'a member profile is never matched by a "service" kind');
+  assert.equal(isBridgeActor(env, { kind: 'thread', id: 'service_heron' }), false);
+  assert.equal(isBridgeActor(env, { kind: 'user', id: 'service_someone_else' }), false);
+  assert.equal(isBridgeActor(env, { kind: 'user' }), false);
+  assert.equal(isBridgeAuthored(env, { author: { kind: 'user', id: 'service_wren' }, source: 'user' }), true);
+  assert.equal(isBridgeAuthored(env, { author: { kind: 'service', id: 'service_wren' }, source: 'user' }), true);
+  assert.equal(isBridgeAuthored(env, { author: { kind: 'user', id: 'service_someone_else' }, source: 'user' }), false);
+  assert.equal(isBridgeAuthored(env, { authorId: 'user_kiwi', source: 'user' }), true);
+  assert.equal(isBridgeAuthored(env, { authorId: 'service_heron', source: 'user' }), true);
 });
 
 // A stand-in for Capy's API that records each request and answers with an empty listing.

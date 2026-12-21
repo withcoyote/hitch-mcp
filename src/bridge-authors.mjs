@@ -1,11 +1,10 @@
-import { configuredBridgeActors } from './identities.mjs';
+import { actorMatches, configuredBridgeActors } from './identities.mjs';
 
 // Automatic wake suppression is based on Capy's structured author identity and the
 // server-owned bridge registry. Display names, message prefixes, client keys and
 // thread senders are not proof that a user message came from this bridge.
-// A configured profile's key acts as a member ("user") or a Capy service user ("service"); the kind must match too.
-export const isBridgeActor = (env, actor) => (actor?.kind === 'user' || actor?.kind === 'service')
-  && typeof actor.id === 'string' && configuredBridgeActors(env).some(a => a.kind === actor.kind && a.id === actor.id);
+// A configured profile's key acts as a member or a Capy service user; see actorMatches for how Capy reports each.
+export const isBridgeActor = (env, actor) => configuredBridgeActors(env).some(a => actorMatches(a.kind, a.id, actor));
 
 export function isBridgeAuthored(env, item) {
   const ids = [];

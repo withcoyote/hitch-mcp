@@ -7,9 +7,13 @@ const BINDING = /^[A-Z][A-Z0-9_]{0,63}$/;
 const ACTOR = /^[A-Za-z0-9][A-Za-z0-9_-]{0,159}$/;
 const PROJECT = /^project_[A-Za-z0-9_-]{1,120}$/;
 // The kind of Capy principal a profile's key acts as: a member ("user") or a Capy service user ("service").
-// Capy reports authors as { kind, id }, so the bridge needs both to recognise its own messages.
 const ACTOR_KINDS = new Set(['user', 'service']);
 const actorKind = value => value === undefined ? 'user' : ACTOR_KINDS.has(value) ? value : null;
+// Whether an actor Capy reported is the configured principal. Capy reports a member as kind "user", and a service
+// user as kind "user" too, with an id that starts "service_" (its published IssueActorEncoded). A "service" kind is
+// also accepted, for a service-user profile only, in case Capy reports one that way later.
+export const actorMatches = (kind, id, actor) => typeof id === 'string' && id.length > 0 && actor?.id === id &&
+  (actor.kind === 'user' || (kind === 'service' && actor.kind === 'service'));
 // The agent's name in event subscriptions and payloads. It is operator configuration, bounded here and
 // used unchanged in event identities, so a deployed value must never be renamed.
 const TARGET = /^[a-z][a-z0-9_-]{0,31}$/;

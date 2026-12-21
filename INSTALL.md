@@ -25,9 +25,9 @@ The verification command checks the tracked source manifest, qualifies the contr
 For repeatable offline rebuilds, retain the verified download in an existing private folder outside the checkout:
 
 ```sh
-npm run contract -- --fetch --save-openapi /private/build-inputs/capy-2026-12-13.json
+npm run contract -- --fetch --save-openapi /private/build-inputs/capy-2026-12-18.json
 # Later, verify and build this same Git revision:
-npm run verify -- --openapi /private/build-inputs/capy-2026-12-13.json
+npm run verify -- --openapi /private/build-inputs/capy-2026-12-18.json
 ```
 
 Replace the example path with your own. Back up that file with the Git revision and lockfile. The archive is created only after both fingerprints pass, uses owner-only permissions where supported, and never replaces an existing file. It is not an additional network request. A build from the retained file works without contacting Capy. Do not commit or publish it.
@@ -259,11 +259,11 @@ A profile can run on a Capy service user's key instead of a member's. A service 
 1. In Capy, under **Settings > API**, create one service user per agent, with role `read_write`, only the projects it needs, and a monthly spend cap if you want one. Each service user is one identity: two keys on the same service user act as the same agent, so make a separate service user for each agent you want to tell apart.
 2. Create a key for it in the same place and store it as the profile's Worker secret, never in a file.
 3. If the agent should run models that Capy bills per seat, such as Claude or Codex, give the service user a member's subscription in Capy.
-4. Add the profile with `"actor_kind": "service"` and the service user's id as `actor_id`. Capy's user list shows members only, so check the id Capy reports for the service user, for example as the author of a message its key posted in a shared thread.
+4. Add the profile with `"actor_kind": "service"` and the service user's id as `actor_id`. Capy's user list shows members only. Capy reports a service user's issue activity with the kind `user` and an id that starts with `service_`, so read the id from the author of an issue comment its key posted.
 
 What changes for a service-user profile:
 
-- Its own messages and issue comments are recognized as the bridge's, by kind and id together. A member and a service user with the same id are never confused.
+- Its own issue comments and changes are recognized as the bridge's by the configured id, which Capy reports with the kind `user`. A `service` kind is accepted too, for a service-user profile only; a member profile never matches it.
 - It sees only threads that are shared with it.
 - Capy assigns issues to members and threads and tracks mentions of members only, so a service-user profile does not scan for issues assigned to it or mentioning it, and gets no issue notifications of its own. To hand an issue to it, assign the issue to a member and mark it with a label the agent checks, or have the agent start a thread for the work.
 - The sign-in page and `/approve` work the same way as for any other profile.

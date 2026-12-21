@@ -4,13 +4,21 @@
 
 The Worker builds its Capy tools from `contracts/contract.json`. That file is derived from Capy's published API description, which is Capy's material, so it is **not shipped here**: not the description, not the derived file, not a built Worker. You generate it on your own machine from a copy of the description that you obtain yourself.
 
-- The description fetched from [Capy's API reference](https://docs.capy.ai/openapi.json) on 2026-12-13 (UTC) contains 122 operations in 352791 bytes. Its SHA-256 is `104ffdaabad112fa1faae36f9b2dbe56d9b699caec7dd40046925128c4f77780`.
-- The generator must produce a 197915-byte contract with SHA-256 `af4e49f2b34fa6cc172165049dad124bafc5d2310658cbb4fd5ec36f61202d12`.
+- The description fetched from [Capy's API reference](https://docs.capy.ai/openapi.json) on 2026-12-18 (UTC) contains 122 operations in 358092 bytes. Its SHA-256 is `74d810b178fc0d8026166027b7e90615e454ae7729d171b1f9a3b2ee71099f82`.
+- The generator must produce a 198572-byte contract with SHA-256 `53c1a1c6d1fe406ca213a3673b1115701b85a6f9ae9c4daf1a8e819978652e03`.
 - `tools/contract/generate.mjs` accepts only that description and writes only that contract. Anything else stops with an explanation and writes nothing; tests and builds refuse to run without the pinned contract in place.
 - **Capy updates its description from time to time.** When it does, a copy fetched that day no longer matches the pin and is refused. A changed description requires a new qualification; it is never accepted automatically. Use `--fetch --save-openapi /private/path/reviewed.json` to retain the verified input outside this checkout, then rebuild with `--openapi` without a download. Both pins are checked before the archive is written, and existing files are never replaced. Back up the input privately alongside the matching Git revision. This does not guarantee future fresh installs from public sources: no immutable upstream download has been established, and this project does not distribute the description.
 - Whether you may obtain and use Capy's API description is between you and Capy's terms. This project grants no rights in it.
 
-## 2026-12-13 qualification
+## 2026-12-18 qualification
+
+The public description changed after the 2026-12-13 qualification, so a fresh checkout could no longer complete the contract step. The new input was fetched twice, a few seconds apart, with the same fingerprint. It still has 122 operations, and every operation ID has an existing policy row; no operation or field-policy rule was added, and generation needed no policy change. The tool catalog fingerprints in `tests/current-description.test.mjs` (with and without the optional writes and execution targets), the required-field and project-scope checks and the rest of the source suite pass unchanged against the new contract, and the build and compiled smoke test run on it. See [Verification](../docs/VERIFICATION.md).
+
+The 2026-12-13 raw input was not available to this qualification, so it does **not** claim an exact old/new schema diff. The prior pins were source `104ffdaabad112fa1faae36f9b2dbe56d9b699caec7dd40046925128c4f77780` and contract `af4e49f2b34fa6cc172165049dad124bafc5d2310658cbb4fd5ec36f61202d12` (197915 bytes). Neither pin check was removed or relaxed.
+
+One fact from the new description is relied on by the bridge: an issue actor's id that starts with `service_` names the service user whose API key wrote it, reported with the kind `user` (`IssueActorEncoded`). Service-user profiles are matched that way.
+
+## Previous qualification: 2026-12-13
 
 The public description changed after the previous qualification, so a fresh checkout could no longer complete the documented contract step. The new input was fetched independently twice with the same fingerprint. All 122 operation IDs have existing policy rows; no operation or field-policy rule was added. The existing catalog fingerprints, required-field checks, project-scope restrictions and execution-target gates pass unchanged against the new contract. The full source suite and build also run against this input; see [Verification](../docs/VERIFICATION.md) for the final integrated results.
 

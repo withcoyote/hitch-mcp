@@ -14,6 +14,18 @@ The command checks the tracked source manifest, generates the contract if reques
 
 After a build, `npm run smoke` repeats only the compiled check. The smoke test runs `dist/worker.js` in Node with in-memory SQLite, an ephemeral signing key and a mock for Cloudflare Access. It checks anonymous denial, two-step approval and PKCE, ChatGPT JSON and Claude event-stream responses, tool visibility, an idle scheduler tick and client suspension. It prints the bundle size and SHA-256. No credentials, hosted runners or deployment are needed. This test calls the Worker entry points directly. A pass does not establish hosted behavior, live Capy access or notification delivery.
 
+## Requalification and service-user authorship — December 18, 2026 (UTC)
+
+Starting revision: `5b216863962c84f4340b1363b8f90fd4bf689e86` (service-user profiles, stacked on the one-gateway change). Capy's published description had changed, so the contract step refused it; this revision pins the description fetched on 2026-12-18 (see [API provenance](../contracts/PROVENANCE.md)) and matches service-user profiles to the actor shape that description documents.
+
+| Check | Result |
+| --- | --- |
+| `npm run verify -- --openapi <retained 2026-12-18 description>` on Node 24.22.3 | Passed: source manifest, contract generation against both pins, 911 of 911 tests in 62 files (including the sign-in, approval, revoke, identity-gateway, multi-client, health and catalog-fingerprint files), build and compiled smoke. |
+| Compiled Worker | 1,053,133 bytes, SHA-256 `ab1780556852b1ae9bd77f0c405842c205cf4fbb994e531278c236c0d4b2e48d`. |
+| Service-user authorship | The updated test fails on the starting revision and passes here. |
+
+Not run: Node 22.13, the compiled catalog comparison against the previous release, and anything hosted or live. A live Capy service user has not been tried.
+
 ## Local verification and metadata cleanup — December 13, 2026 (UTC)
 
 Starting revision: `1f1d2ee508d0f47e7d13733fcd9b9be930b3175a`. The nine customized native tools now take names, methods, paths and permission categories from the qualified contract. Their narrower schemas, result filters, ordering and optional-write gates remain in the Worker.

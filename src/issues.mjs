@@ -8,7 +8,7 @@
 import { capy, CapyError } from './capy.mjs';
 import { canonical, sha256hex } from './crypto.mjs';
 import { HELD, projectScope, queue } from './deliveries.mjs';
-import { identityEnabled, identityId, projectAllowed } from './identities.mjs';
+import { actorMatches, identityEnabled, identityId, projectAllowed } from './identities.mjs';
 import { isBridgeActor, isBridgeAuthored } from './bridge-authors.mjs';
 import payloadSchema from '../contracts/capy-activity-summary.schema.json' with { type: 'json' };
 
@@ -28,7 +28,7 @@ export const definition = {
   payloadSchema,
 };
 
-const isAgent = (actor, env) => actor?.kind === (env.ACTOR_KIND ?? 'user') && actor.id === env.ACTOR_ID;
+const isAgent = (actor, env) => actorMatches(env.ACTOR_KIND ?? 'user', env.ACTOR_ID, actor);
 const actorOf = actor => ['user', 'thread', 'service'].includes(actor?.kind) && ID.test(actor.id ?? '') ? { kind: actor.kind, id: actor.id } : null;
 const iso = ms => new Date(ms).toISOString();
 const at = value => Number.isFinite(Date.parse(value)) ? iso(Date.parse(value)) : null;
