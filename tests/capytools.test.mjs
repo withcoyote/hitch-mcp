@@ -754,3 +754,16 @@ test('the log names the tool and how it went, and nothing that was sent or retur
     { event: 'tool', tool: 'bridge_thread_watch_add', ok: false, code: 'capy_forbidden' }]);
   for (const secret of ['private', 'PRIV-1', 'not/an/id', 'capy_test']) assert.equal(lines.join('\n').includes(secret), false, secret);
 });
+
+test('a reasoning mode newer than the pinned description neither breaks model checks nor is offered', async t => {
+  const w = await bridge(t), base = { requestId: 'r', projectId: 'project_1', message: 'go' };
+  const model = (id, reasoningModes) => ({ id, name: id, route: 'member_seat', reasoningModes, fast: false, pro: false, ultrafast: false });
+  const catalog = { items: [model('anthropic/model-a', ['high', 'future-mode']), model('openai/model-b', ['extra-high'])], default: null };
+  w.answer = request => request.path === '/api/v1/models' ? Response.json(catalog) : Response.json({ id: 'jam_new' });
+  const listed = (await w.tool('capy_models_list', {})).result.structuredContent;
+  assert.deepEqual(listed.items.map(item => item.reasoningModes), [['high'], []]);
+  assert.equal((await w.tool('capy_thread_create', { ...base, model: { modelId: 'anthropic/model-a', reasoningMode: 'high' } })).result.isError, undefined);
+  assert.deepEqual(w.sent.at(-1).path, '/api/v1/threads');
+  assert.deepEqual(error(await w.tool('capy_thread_create', { ...base, model: { modelId: 'anthropic/model-a', reasoningMode: 'max' } })),
+    { code: 'invalid_arguments', reason: 'reasoning_mode_not_supported', supportedReasoningModes: ['high'] });
+});

@@ -74,6 +74,8 @@ MODEL_INPUT.description = 'Optional. A model from capy_models_list, with an opti
 MODEL_INPUT.properties.modelId = { type: 'string', minLength: 1, maxLength: 191, pattern: '^[A-Za-z0-9._:/-]+$' };
 MODEL_INPUT.properties.modes = { ...MODEL_INPUT.properties.modes, properties: Object.fromEntries(['fast', 'pro', 'ultrafast'].map(flag => [flag, { type: 'boolean' }])) };
 const validModel = new CfWorkerJsonSchemaValidator().getValidator(MODEL_INPUT);
+// A catalog may list reasoning modes newer than the pinned description; only the ones a thread can be created with are offered.
+const REASONING_MODES = MODEL_INPUT.properties.reasoningMode.enum;
 const pathId = name => ({ name, in: 'path', required: true, schema: ID_INPUT });
 const AUTOMATION = pathId('automationId'), CAPTAIN = pathId('captainId');
 const REPO = { type: 'string', maxLength: 140, pattern: '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' };
@@ -142,13 +144,13 @@ const PAID_BY = { member_seat: 'connected_subscription', member_credential: 'mem
 const DEFAULT_SOURCES = ['personal', 'service_user', 'slack', 'linear', 'org', 'platform'];
 const MODEL_FLAGS = ['fast', 'pro', 'ultrafast'];
 const isModel = model => typeof model?.id === 'string' && typeof model.name === 'string' && typeof model.route === 'string'
-  && Array.isArray(model.reasoningModes) && model.reasoningModes.every(mode => typeof mode === 'string' && STATUS.test(mode))
+  && Array.isArray(model.reasoningModes) && model.reasoningModes.every(mode => typeof mode === 'string' && mode.length <= 64)
   && MODEL_FLAGS.every(flag => typeof model[flag] === 'boolean');
 function modelCatalog(data) {
   if (!Array.isArray(data.items) || !data.items.every(isModel)) return null;
   const source = data.default?.source;
   return { items: data.items.map(({ id, name, route, reasoningModes, fast, pro, ultrafast }) =>
-    ({ id, name, paidBy: PAID_BY[route] ?? 'unknown', reasoningModes: [...reasoningModes], modes: { fast, pro, ultrafast } })),
+    ({ id, name, paidBy: PAID_BY[route] ?? 'unknown', reasoningModes: reasoningModes.filter(mode => REASONING_MODES.includes(mode)), modes: { fast, pro, ultrafast } })),
   default: typeof data.default?.modelId === 'string'
     ? { modelId: data.default.modelId, source: DEFAULT_SOURCES.includes(source) ? source : null } : null };
 }
@@ -162,7 +164,7 @@ export async function checkModel(env, selection) {
   const model = answer.data.items.find(item => item.id === selection.modelId);
   if (!model) return failure('invalid_arguments', { reason: 'model_not_available' });
   if (selection.reasoningMode !== undefined && !model.reasoningModes.includes(selection.reasoningMode))
-    return failure('invalid_arguments', { reason: 'reasoning_mode_not_supported', supportedReasoningModes: [...model.reasoningModes] });
+    return failure('invalid_arguments', { reason: 'reasoning_mode_not_supported', supportedReasoningModes: model.reasoningModes.filter(mode => REASONING_MODES.includes(mode)) });
   const unsupported = Object.entries(selection.modes ?? {}).filter(([flag, on]) => on && !model[flag]).map(([flag]) => flag);
   if (unsupported.length) return failure('invalid_arguments', { reason: 'mode_not_supported', unsupportedModes: unsupported });
   return null;
