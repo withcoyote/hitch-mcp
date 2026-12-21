@@ -71,7 +71,7 @@ CREATE TABLE IF NOT EXISTS workspace_agent_runs (
   error_code TEXT, http_status INTEGER, lease TEXT, lease_expires_at INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE(grant_id, request_id));
 
--- Dot 2 optional routing: crew-schema.sql
+-- Dot 2 optional routing: crew
 -- Optional logical-worker routing. All times are epoch milliseconds. Worker names and roles are
 -- labels; ownership is the authenticated OAuth grant plus a per-worker capability.
 CREATE TABLE IF NOT EXISTS crew_workers (
@@ -123,7 +123,7 @@ CREATE TABLE IF NOT EXISTS crew_notifications (
 );
 CREATE INDEX IF NOT EXISTS crew_notifications_worker ON crew_notifications(grant_id, worker_id, created_at);
 
--- Dot 2 optional routing: crew-events-schema.sql
+-- Dot 2 optional routing: crew events
 -- Optional per-worker subscriptions. A worker is attached to one callback at a time.
 CREATE TABLE IF NOT EXISTS crew_subscriptions (
   id TEXT PRIMARY KEY, grant_id TEXT NOT NULL, worker_id TEXT NOT NULL, callback TEXT NOT NULL,
@@ -136,7 +136,7 @@ CREATE TABLE IF NOT EXISTS crew_deliveries (
   updated_at INTEGER NOT NULL, PRIMARY KEY(notification_id, sub_id));
 CREATE INDEX IF NOT EXISTS crew_deliveries_due ON crew_deliveries(state, next_at);
 
--- Dot 2 OAuth hardening: oauth-hardening-schema.sql
+-- Dot 2 OAuth hardening
 -- Spent refresh credentials retain only their hashes and family relationship until original expiry.
 -- A same-client replay revokes that grant's current access and refresh credentials.
 CREATE TABLE IF NOT EXISTS oauth_spent_refresh (
@@ -147,7 +147,7 @@ CREATE TABLE IF NOT EXISTS oauth_spent_refresh (
 );
 CREATE INDEX IF NOT EXISTS oauth_spent_refresh_expiry ON oauth_spent_refresh(expires_at);
 
--- Dot 2 conversation correlation: chat-routing-schema.sql
+-- Dot 2 conversation correlation
 -- Optional correlation only. Raw OpenAI session, subject, and organization values are not stored.
 -- A worker stays authorized by its OAuth grant and capability, not by this route association.
 CREATE TABLE IF NOT EXISTS crew_chat_routes (

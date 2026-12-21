@@ -112,8 +112,6 @@ npx wrangler@4.172.1 d1 execute <database> --remote --file=migrations/0004-reque
 |---|---|
 | `migrations/0001-dot2.sql` | Historical upgrade for the schema from before Dot 2. Skip it if the database already has the Dot 2 changes. |
 | `migrations/single-endpoint.json` | The ordered plan for one specific Dot 2 starting state, named in the file. Apply once, in order: `identities-schema.sql`, `migrations/0002-legacy-identities.sql`, `ownership-schema.sql`, `owned-creation-schema.sql`, `work-feedback-schema.sql`, then `migrations/0004` to `0007`. Do not reapply `0001-dot2.sql` or rerun the legacy grant backfill after several profiles are in use. |
-| `migrations/0002-ownership.sql`, `migrations/0003-owned-creation.sql` | Copies of the two root ownership and creation fragments, kept for compatibility. The plan uses the root paths. Never apply both copies. |
-| `legacy-identities-schema.sql`, `oauth-hardening-schema.sql`, `chat-routing-schema.sql`, `crew-schema.sql`, `crew-events-schema.sql` | Historical fragments kept for installs that may reference those names. They are outside the ordered plan. |
 | `crew-connection-delegation-schema.sql` | An optional feature outside v0.1. Leave it unapplied on a standard install. |
 
 These upgrades change primary keys, so the Worker version from before an upgrade cannot run against the upgraded database. Restoring the bookmark is the only way back, and it discards whatever was written after it.

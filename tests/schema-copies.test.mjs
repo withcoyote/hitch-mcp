@@ -1,16 +1,10 @@
-// The schema lives in schema.sql, the root fragments and migrations/. Keep the duplicated paths from drifting apart.
+// The schema lives in schema.sql, the root fragments the ordered plan applies and migrations/. Keep them from drifting apart.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
-const statements = path => read(path).split('\n').filter(line => !line.trim().startsWith('--')).join('\n').trim();
-
-test('the compatibility copies in migrations/ match the root fragments the ordered plan selects', () => {
-  assert.equal(statements('migrations/0002-ownership.sql'), statements('ownership-schema.sql'));
-  assert.equal(statements('migrations/0003-owned-creation.sql'), statements('owned-creation-schema.sql'));
-});
 
 test('every table and index a plan fragment creates also exists in a fresh install', () => {
   const objects = sql => {

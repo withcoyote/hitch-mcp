@@ -252,8 +252,7 @@ test('a database failure cannot turn a dispatch into a successful unblocked resu
 test('schema fragment is additive and can be applied twice without changing ownership', async t => {
   const f = await fixture(t); await own(f);
   const before = f.root.DB.raw.prepare('SELECT * FROM ownership_resources').all();
-  const migration = readFileSync(new URL('../migrations/0002-ownership.sql', import.meta.url), 'utf8');
-  assert.equal(migration, readFileSync(new URL('../ownership-schema.sql', import.meta.url), 'utf8'));
+  const migration = readFileSync(new URL('../ownership-schema.sql', import.meta.url), 'utf8');
   f.root.DB.raw.exec(migration); f.root.DB.raw.exec(migration);
   assert.deepEqual(f.root.DB.raw.prepare('SELECT * FROM ownership_resources').all(), before);
 });
