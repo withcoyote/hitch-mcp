@@ -13,6 +13,8 @@ import { bridgePosts } from './bridge-posts.mjs';
 
 export const THREAD_EVENT = 'capy.thread.mention', THREAD_SCOPE = 'capy:managed-threads', MAX_WATCHES = 16;
 const PAGE = 50, LONGEST = 64 * 1024, BASELINE_PAGES = 4, READS = 8, REMEMBER = 500, MENTIONS = 50, RECENT_MS = 10 * 60_000, RECENT_PAGES = 2;
+// Keep time at the end of a busy scan for the recent-tag window, so a new mention can still wake while history is catching up.
+const RECENT_RESERVE_MS = 10_000;
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 // Capy's message ids begin with their time, so the first id that could belong to a moment is a place to read from.
 export function position(ms) {
@@ -114,52 +116,93 @@ export async function removeWatch(env, threadId) {
   return watches(env);
 }
 
-// Reads what is new in one thread and, in a single write, records it and queues a wake if the agent was tagged.
+// Reads what is new in one thread, saving each page's progress and any wake it found in one write.
 // Capy pages forward from a cursor when it gives one and otherwise returns the latest page, so the same
 // messages can be read again; the last 500 tagged messages, most recently seen last, are remembered by the id of
 // the message an edit replaces, and a tag wakes once either way. An edit carries the id of the message it
-// replaces and takes no room of its own; a message that already woke the agent does not wake it again when edited. Every tag found is reported, fifty to an event. The write applies only to the watch
+// replaces and takes no room of its own; a message that already woke the agent does not wake it again when edited. Every tag found is reported, fifty to an event. Each write applies only to the watch
 // that was read: if the thread was removed meanwhile, or removed and added again, nothing is recorded or queued.
+// Saving each page keeps partial catch-up progress when the scan budget runs out, and avoids re-reading pages.
 async function check(env, watch, subs, now, held) {
   const identity = identityId(env);
-  const seen = JSON.parse(watch.seen), mentions = [];
-  let cursor = watch.cursor, more = true, complete = true;
+  const seen = JSON.parse(watch.seen);
+  let cursor = watch.cursor, baselined = watch.baselined, more = true, stop = null;
+  let pages = 0, woke = 0;
   // Marked read before reading, so a thread whose read never finishes does not stay first in line.
   await env.DB.prepare('UPDATE watches SET checked_at = ? WHERE identity_id = ? AND enrollment = ? AND ' + HELD).bind(now, identity, watch.enrollment, held.lease, identity).run();
-  const read = async after => {
-    const body = await capy(env, '/threads/' + watch.thread + '/messages', { limit: PAGE, after }, held.deadline);
+  const read = async (after, deadline) => {
+    const body = await capy(env, '/threads/' + watch.thread + '/messages', { limit: PAGE, after }, deadline);
     const tagged = body.items.filter(m => ID.test(m.id ?? '') && ['user', 'assistant'].includes(m.source) && tags(m, env));
     const posted = await bridgePosts(env, tagged.map(m => m.id));
+    const found = [];
     for (const m of tagged) {
       const root = ID.test(m.editOf ?? '') ? m.editOf : m.id, when = Date.parse(m.createdAt);
       if (!seen[root] && when > watch.added_at && !posted.has(m.id) && !isBridgeAuthored(env, m)) {
-        mentions.push({ messageId: m.id, rootId: root, occurredAt: new Date(when).toISOString(), match: 'text_tag', source: m.source });
+        found.push({ messageId: m.id, rootId: root, occurredAt: new Date(when).toISOString(), match: 'text_tag', source: m.source });
       }
       delete seen[root];
       seen[root] = 1;
     }
-    return body.cursor;
+    return { next: body.cursor ?? null, found };
+  };
+  const commit = async (nextCursor, nextBaselined, found) => {
+    const statements = [env.DB.prepare('UPDATE watches SET cursor = ?, seen = ?, baselined = ?, checked_at = ?, problem = NULL WHERE identity_id = ? AND enrollment = ? AND ' + HELD)
+      .bind(nextCursor, JSON.stringify(Object.fromEntries(Object.entries(seen).slice(-REMEMBER))), Number(nextBaselined), now, identity, watch.enrollment, held.lease, identity)];
+    let events = 0;
+    for (; events * MENTIONS < found.length; events++) {
+      const group = found.slice(events * MENTIONS, (events + 1) * MENTIONS);
+      const event = { eventId: 'evt_' + await sha256hex(canonical([THREAD_EVENT, ...(identity === 'legacy' ? [] : [identity]), env.TARGET, watch.thread, group.map(m => m.messageId)])), name: THREAD_EVENT,
+        timestamp: new Date(now).toISOString(), cursor: null,
+        data: { target: env.TARGET, projectId: watch.project, threadId: watch.thread, authority: AUTHORITY, mentions: group } };
+      statements.push(...queue(env, event, watch.thread, subs, now, held.lease, watch.enrollment));
+    }
+    const [recorded] = await env.DB.batch(statements);
+    return recorded.meta.changes ? events : 0;
   };
   try {
     const history = new Set();
+    const historyDeadline = held.deadline - RECENT_RESERVE_MS;
     for (let page = 0; more && page < (watch.baselined ? 1 : BASELINE_PAGES); page++) {
+      if (Date.now() >= historyDeadline) { stop = 'budget'; break; }
       history.add(cursor);
-      const next = await read(cursor);
+      let result;
+      try { result = await read(cursor, historyDeadline); }
+      catch (e) {
+        if (e instanceof CapyError && e.reason === 'scan_out_of_time') { stop = 'budget'; break; }
+        throw e;
+      }
+      pages++;
+      const next = result.next;
       // Retry from this page next time, without rewinding to the repeated cursor.
-      if (next != null && history.has(next)) { complete = false; break; }
-      cursor = next ?? cursor;
-      more = next != null;
+      if (next != null && history.has(next)) {
+        stop = 'cursor_cycle';
+        woke += await commit(cursor, baselined, result.found);
+        break;
+      }
+      const nextCursor = next ?? cursor, nextMore = next != null, nextBaselined = Boolean(watch.baselined || !nextMore);
+      woke += await commit(nextCursor, nextBaselined, result.found);
+      cursor = nextCursor; more = nextMore; baselined = nextBaselined;
     }
     // A thread still being caught up can be an hour from its end, so the last few minutes are also looked at
     // for a tag. This is extra: it moves no cursor, the read above still reaches everything in order, and a tag
     // found either way wakes once. Capy does not document reading from a time, so if it refuses, nothing is lost.
     try {
       const recent = new Set();
-      for (let after = more && position(now - RECENT_MS), page = 0; after && page < RECENT_PAGES; page++) {
+      let after = more ? position(now - RECENT_MS) : null;
+      for (let page = 0; after && page < RECENT_PAGES; page++) {
         if (history.has(after)) break; // The two windows can overlap.
+        if (Date.now() >= held.deadline) { stop ||= 'budget'; break; }
         recent.add(after);
-        after = await read(after);
-        if (recent.has(after)) { complete = false; break; }
+        let result;
+        try { result = await read(after, held.deadline); }
+        catch (e) {
+          if (e instanceof CapyError && e.reason === 'scan_out_of_time') { stop ||= 'budget'; break; }
+          throw e;
+        }
+        pages++;
+        woke += await commit(cursor, baselined, result.found);
+        after = result.next;
+        if (after != null && recent.has(after)) { stop = 'cursor_cycle'; break; }
       }
     } catch (e) {
       if (!(e instanceof CapyError) || ![400, 422].includes(e.status)) throw e;
@@ -168,20 +211,9 @@ async function check(env, watch, subs, now, held) {
     // A thread that has gone or cannot be read is marked and must not hold up the others.
     if (!(e instanceof CapyError) || ![403, 404].includes(e.status)) throw e;
     await env.DB.prepare('UPDATE watches SET problem = ?, checked_at = ? WHERE identity_id = ? AND enrollment = ? AND ' + HELD).bind(e.reason, now, identity, watch.enrollment, held.lease, identity).run();
-    return { woke: 0, complete };
+    return { woke, pages, stop };
   }
-  const statements = [env.DB.prepare('UPDATE watches SET cursor = ?, seen = ?, baselined = ?, checked_at = ?, problem = NULL WHERE identity_id = ? AND enrollment = ? AND ' + HELD)
-    .bind(cursor, JSON.stringify(Object.fromEntries(Object.entries(seen).slice(-REMEMBER))), Number(watch.baselined || !more), now, identity, watch.enrollment, held.lease, identity)];
-  let events = 0;
-  for (; events * MENTIONS < mentions.length; events++) {
-    const found = mentions.slice(events * MENTIONS, (events + 1) * MENTIONS);
-    const event = { eventId: 'evt_' + await sha256hex(canonical([THREAD_EVENT, ...(identity === 'legacy' ? [] : [identity]), env.TARGET, watch.thread, found.map(m => m.messageId)])), name: THREAD_EVENT,
-      timestamp: new Date(now).toISOString(), cursor: null,
-      data: { target: env.TARGET, projectId: watch.project, threadId: watch.thread, authority: AUTHORITY, mentions: found } };
-    statements.push(...queue(env, event, watch.thread, subs, now, held.lease, watch.enrollment));
-  }
-  const [recorded] = await env.DB.batch(statements);
-  return { woke: recorded.meta.changes ? events : 0, complete };
+  return { woke, pages, stop, advanced: cursor !== watch.cursor || !watch.baselined && baselined };
 }
 
 export async function scanThreads(env, subs, now, held) {
@@ -189,13 +221,16 @@ export async function scanThreads(env, subs, now, held) {
   const project = projectScope(env, 'project');
   const due = (await env.DB.prepare('SELECT * FROM watches WHERE identity_id = ? AND ' + project.sql + ' ORDER BY checked_at LIMIT ?')
     .bind(identityId(env), ...project.values, READS).all()).results;
-  let checked = 0, woke = 0, complete = true;
+  let checked = 0, woke = 0, pages = 0, stop, advanced = false;
   for (const watch of due) {
-    if (Date.now() >= held.deadline) break;
+    if (Date.now() >= held.deadline) { stop ||= 'budget'; break; }
     const result = await check(env, watch, subs, now, held);
     woke += result.woke;
-    complete &&= result.complete;
+    pages += result.pages;
     checked++;
+    advanced ||= result.advanced;
+    if (result.stop === 'cursor_cycle') stop = result.stop;
+    stop ||= result.stop;
   }
-  return { checked, woke, complete: complete && checked === due.length };
+  return { checked, woke, pages, stop, advanced, complete: !stop };
 }

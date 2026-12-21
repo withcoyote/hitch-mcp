@@ -158,6 +158,24 @@ test('the tab icon is the mark written into the page itself: the header\'s drawi
   }
 });
 
+test('owner pages link directly to Connections, Logs and Recovery in the header, mark the current page and keep the footer to the byline', async () => {
+  const headerOf = async options => /<header class=top>.*?<\/header>/.exec(await layout({ title: 'T', body: '', ...options }).text())?.[0];
+  const connections = await headerOf({ owner: true, ownerLinks: true, section: 'connections' });
+  assert.match(connections, /<nav class="nav" aria-label="Owner pages"><a href="\/approve" aria-current="page">Connections<\/a><a href="\/owner\/logs">Logs<\/a><\/nav>/);
+  assert.doesNotMatch(connections, /owner-recovery/);
+  const logs = await headerOf({ owner: true, ownerLinks: 'recovery', section: 'logs' });
+  assert.match(logs, /<nav class="nav" aria-label="Owner pages"><a href="\/approve">Connections<\/a><a href="\/owner\/logs" aria-current="page">Logs<\/a><a href="\/owner-recovery">Recovery<\/a><\/nav>/);
+  const recovery = await headerOf({ owner: true, ownerLinks: 'recovery', section: 'recovery' });
+  assert.match(recovery, /<a href="\/owner-recovery" aria-current="page">Recovery<\/a>/);
+  const plain = await layout({ title: 'T', body: '', owner: true }).text();
+  assert.doesNotMatch(plain, /<nav /);
+  assert.match(plain, /<footer class="foot"><span>Hitch MCP, an unofficial MCP gateway for Capy, by Coyote\. Not made or endorsed by Capy\.<\/span><\/footer>/);
+  assert.match(STYLE, /\.nav\{display:inline-flex;align-items:center;gap:2px;padding:3px;border:1px solid var\(--line\);border-radius:12px/);
+  assert.match(STYLE, /\.nav a\[aria-current=page\]\{[^}]*background:var\(--field\)/);
+  assert.match(STYLE, /@media \(max-width:720px\)\{\.ctx-more\{display:none\}\}/);
+  assert.match(STYLE, /@media \(max-width:560px\)\{[^@]*\.nav\{order:3;display:flex;width:100%\}[^@]*\.nav a\{flex:1;justify-content:center;min-height:44px/);
+});
+
 test('the reload address is escaped like every other attribute value', async () => {
   const html = await layout({ title: 'T', body: '', refresh: '/authorize/continue?request=a&b="><script>x</script>', refreshSeconds: '2"><x' }).text();
   assert.match(html, /<meta http-equiv="refresh" content="0;url=\/authorize\/continue\?request=a&amp;b=&quot;&gt;&lt;script&gt;x&lt;\/script&gt;">/);

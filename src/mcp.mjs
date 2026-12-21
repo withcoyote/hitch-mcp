@@ -7,7 +7,7 @@ import { definitions, Refused, status, subscribe, unsubscribe } from './events.m
 import { boundedText } from './crypto.mjs';
 import { unauthorized } from './oauth.mjs';
 import { CapyError } from './capy.mjs';
-import { capyTools, failure, offered } from './capytools.mjs';
+import { capyOperation, capyTools, failure, offered } from './capytools.mjs';
 import { addWatch, removeWatch, watches } from './threads.mjs';
 import { crewTools } from './crew.mjs';
 import { crewStatus } from './crew-status.mjs';
@@ -25,6 +25,7 @@ import { workFeedbackTools } from './work-feedback.mjs';
 import { continuityTools, continuityInstructions } from './continuity.mjs';
 import { logEvent } from './gateway-log.mjs';
 import { connectionDelegationTools } from './crew-connection-delegation.mjs';
+import { recordWriteReceipt } from './write-receipts.mjs';
 
 const object = z.record(z.string(), z.unknown());
 const validator = new CfWorkerJsonSchemaValidator();
@@ -111,6 +112,7 @@ function server(env, grant, client, ctx, diagnostic, origin) {
     // Which tool, and a fixed label for how it went. Never the arguments or the result.
     const failed = result.isError ? { code: result.structuredContent?.error.code ?? result.content[0].text, status: result.structuredContent?.error.status } : {};
     console.log(JSON.stringify({ event: 'tool', tool: tool.name, ok: !result.isError, ...failed, ...(thrown ? { error: thrown } : {}) }));
+    await recordWriteReceipt(env, { operation: capyOperation(tool.name), args, result });
     if (result.isError && (CAPY_FAILURES.has(failed.code) || String(failed.code).startsWith('capy_'))) await logEvent(env, { kind: 'capy', status: 'error',
       reason: failed.code, detail: tool.name + (Number.isInteger(failed.status) ? ' · HTTP ' + failed.status : '') });
     if (!result.isError && !tool.annotations.readOnlyHint && /^bridge_(worker|task)_/.test(tool.name) && ctx?.waitUntil) {

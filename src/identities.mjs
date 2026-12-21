@@ -170,6 +170,13 @@ export function filterProjectRows(env, rows, projectId) {
   return rows.filter(row => permitsProject(profile, projectId(row)));
 }
 
+export function profileKeyStatus(env) {
+  const root = source(env);
+  return Object.entries(registry(root) ?? {}).filter(([, profile]) => profile.enabled)
+    .map(([id, profile]) => ({ id, name: label(profile.name) ? profile.name : id,
+      binding: profile.credential_binding, configured: credential(root[profile.credential_binding]) }));
+}
+
 export function allIdentityEnvironments(env) {
   const root = source(env), entries = registry(root);
   if (!entries) return [];

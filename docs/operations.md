@@ -19,7 +19,7 @@ Without a cron trigger and a subscription there is nothing to scan or send, so t
 
 ## Owner pages
 
-Three pages sit behind your Cloudflare Access application and admit only `OWNER_EMAIL`. Their footers link to each other.
+Three pages sit behind your Cloudflare Access application and admit only `OWNER_EMAIL`. A navigation in each page’s header links directly to Connections, Logs and Recovery (Recovery appears when ownership is enabled), with the current page marked. On a phone the links sit in a full-width row under the mark.
 
 ### Connections (`/approve`)
 
@@ -37,15 +37,19 @@ To disconnect everything at once you can still delete the rows of the `oauth_tok
 
 ### Logs (`/owner/logs`)
 
-A read-only page. Look here before opening the Worker logs in the Cloudflare dashboard. It shows:
+Use **Write logging** to control successful receipts. A missing key links to **Key setup** on Connections. This lists secret names and whether each is present, not whether Capy accepts it. Enter keys only in the Cloudflare Worker secret editor. The page shows:
 
-- **Profiles:** each profile's health, last run, last scan, waiting wakes and any Capy pause.
+- **Profiles and scans:** health, last run, checks, wakes, thread pages read and any Capy pause. **Caught up** means a successful bounded pass with no known pending work. **Catching up** means work remains or the pass made progress within its budget. Pending counts unsettled issues and threads still reading their initial history, not messages. **Stalled** means no progress on the latest pass, a repeated cursor or a stopped schedule. **Error** shows a failed scan or unreadable watch.
 - **Uncertain and stuck writes:** writes whose answer was lost (uncertain) or that got no answer within two minutes (stuck).
-- **Events:** wakes (delivered, retrying, refused, failed, held, dropped), scans that woke something or went wrong, Capy errors and pauses, sign-in approvals, refusals and revokes, owner decisions on uncertain writes, and health changes.
+- **Events:** wakes (delivered, retrying, refused, failed, held, dropped), scans that woke something or went wrong, Capy errors and pauses, sign-in approvals, refusals and revokes, owner decisions on uncertain writes, health changes, and activity: thread messages and issue comments a profile sends, recorded with the profile as actor, the action, the thread or issue id as destination, and the outcome (sent, commented, failed, refused or uncertain).
 
-Filter events by profile, kind, status and time. They list newest first, 50 to a page, in UTC. Entries hold fixed labels, profile ids and counts. They never hold a key, token, pairing code, callback address, email or message text.
+Filter events by profile, kind, status and time. They list newest first, 50 to a page, in UTC. Entries hold fixed labels, profile ids, counts and Capy thread or issue ids. They never hold a key, token, pairing code, callback address, email, message or comment text.
 
-Entries are deleted after 14 days and at most 20,000 are kept. The Worker prunes the log every hundredth entry it writes, and on each scheduled run if the cron trigger is set, so retention does not need the cron trigger. Scans and wakes are recorded only while the cron trigger runs. A database created before the log existed needs `migrations/0007-gateway-log.sql`; until then the page says no log exists yet.
+New scan events distinguish `catching up` (advancing work), `stalled` (blocked progress or a repeated cursor) and `failed` (an error). Older `incomplete` entries do not establish whether work advanced.
+
+Thread message and issue comment activity is optional and on by default. The owner can switch it off on the Logs page: optional `sent` and `commented` entries then stop, while `failed`, `refused` and `uncertain` activity and every other event above keep being recorded. The setting is stored in the bridge's database and applies to every profile.
+
+Entries are deleted after 14 days and at most 20,000 are kept, activity rows included. The Worker prunes the log every hundredth entry it writes, and on each scheduled run if the cron trigger is set, so retention does not need the cron trigger. Scans and wakes are recorded only while the cron trigger runs. A database created before the log existed needs `migrations/0007-gateway-log.sql`; until then the page says no log exists yet.
 
 ### Owner recovery (`/owner-recovery`)
 
@@ -62,7 +66,7 @@ Only with `OWNERSHIP_ENABLED`. Here you record what happened to an uncertain wri
 | `schedule_stopped` | The scheduled run has not happened for five minutes. | Check that the Worker's cron trigger is `* * * * *`, and set it again if it is missing. |
 | `capy_unauthorized`, `capy_forbidden` | Capy refuses the profile's key. | Create a new key in Capy for that account (Settings, API) and set it as the profile's Worker secret (`CAPY_API_KEY` on a single-key install). Scans resume within ten minutes. |
 | `capy_rate_limited`, `capy_unavailable`, `capy_unreachable` | No scan has succeeded for ten minutes because Capy limited, refused or did not answer the calls. | Usually on Capy's side, so wait. If it persists, read the `scan` lines in the Worker's log. |
-| `scan_incomplete`, `scan_out_of_time` | No scan has succeeded for ten minutes. The last pass ran out of its forty seconds or found a repeated page cursor within that pass. | Check the `scan` entries. Slow responses, a backlog or an unsettled message can delay progress. Investigate if the same problem persists. |
+| `scan_stalled` | Ten minutes without a successful pass or sustained progress on incomplete work. | Check `last_scan.stop`, `last_progress_at` and `backlog` in `bridge_status`. A repeated cursor or exhausted budget may block work even when other watches still wake. |
 | `scan_failed` | For ten minutes every scan has stopped for a reason Hitch did not expect. | The fault is inside Hitch. Read the Worker's log and investigate; waiting is not expected to clear it. |
 | `scan_stale` | No scan has succeeded for ten minutes and the last result gives no reason. | Read the `scan` lines in the Worker's log. |
 | `deliveries_failing` | ChatGPT did not accept the latest wake, or a wake is on its third attempt or later. | Check that the task still exists in ChatGPT. A wake gets six attempts over about 85 minutes. The problem clears when a wake is accepted, or a day after the last refusal. |
@@ -76,7 +80,7 @@ If Capy holds a message while device access is pending, Hitch marks the write as
 ## What is kept
 
 - **Kept across restarts, deploys and rollbacks:** read positions, issue states, queued wakes and their attempt counts. A run that died mid-send is picked up after two minutes.
-- **Usually found late, not lost:** the saved positions do not move while Capy is unreachable, the schedule is stopped or the subscription has lapsed, so later scans start from them. There is no guarantee that the first scan catches up or that nothing is ever missed. A scan reads at most eight issues and eight threads and stops after forty seconds, so a backlog takes several scans. How fairly a large backlog is worked through has not been established.
+- **Usually found late, not lost:** a scan checks at most eight issues and eight threads within forty seconds. Issues get the first half when both event types are active. The scanner rotates through watches, reserves time for recent tags and saves each history page alongside its wakes. Later passes resume from saved positions. A synthetic ten-watch backlog finished without missed or repeated mentions; this is not a guarantee for every backlog.
 - **Kept for a day:** a wake still waiting when its subscription lapses is held, and sent when the task subscribes again with the same callback. After a day it is dropped.
 - **Not kept:** a wake still waiting when the task unsubscribes is cancelled.
 

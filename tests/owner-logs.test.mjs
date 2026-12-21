@@ -7,7 +7,7 @@ import { CALLBACK, SECRET, fakeCapy, fakeChatGPT, rpc, tokens } from './helpers.
 import worker from '../src/worker.mjs';
 import { tick } from '../src/events.mjs';
 import { deliver, queue } from '../src/deliveries.mjs';
-import { logEvent } from '../src/gateway-log.mjs';
+import { logActivity, logEvent } from '../src/gateway-log.mjs';
 
 const AUD = 'logs-audience', OWNER = 'owner@example.com', DAY = 86_400_000;
 const key = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']);
@@ -59,12 +59,77 @@ test('the logs page refuses anyone Access did not sign in as the owner, and says
   const bare = bridge(t, { ACCESS_AUD: undefined });
   assert.equal((await open(bare)).status, 403);
   const posted = await worker.fetch(new Request(ORIGIN + '/owner/logs', { method: 'POST', headers: { 'Cf-Access-Jwt-Assertion': await ownerJwt(env), Origin: ORIGIN } }), env);
-  assert.equal(posted.status, 405, 'the page is read-only');
+  assert.equal(posted.status, 400, 'a blank form cannot change logging');
   const ok = await open(env);
   assert.equal(ok.status, 200);
   assert.match(ok.headers.get('Content-Security-Policy'), /^default-src 'none'/);
   assert.equal(ok.headers.get('Cache-Control'), 'no-store');
+  assert.equal(ok.headers.get('Referrer-Policy'), 'same-origin');
   assert.match(await ok.text(), /secret-looking detail/);
+});
+
+test('only an owner posting one same-origin choice can change successful receipts', async t => {
+  const env = bridge(t), jwt = await ownerJwt(env);
+  const post = (body, origin = ORIGIN, token = jwt) => worker.fetch(new Request(ORIGIN + '/owner/logs', {
+    method: 'POST', body, headers: { ...(origin && { Origin: origin }), ...(token && { 'Cf-Access-Jwt-Assertion': token }) },
+  }), env);
+  const off = 'activity_log=off';
+  for (const [origin, token] of [[null, jwt], ['https://other.example', jwt], [ORIGIN, null], [ORIGIN, await ownerJwt(env, { email: 'other@example.com' })]])
+    assert.equal((await post(off, origin, token)).status, 403);
+  for (const body of [off + '&x=1', off + '&' + off, 'activity_log=false', 'x=on']) assert.equal((await post(body)).status, 400);
+  assert.equal((await post('x'.repeat(2049))).status, 413);
+  const send = (destination, outcome = 'sent') => logActivity(env, { identity: 'kiwi', action: 'message_send', destination, outcome });
+  await send('thread_before');
+  const saved = await post(off);
+  assert.equal(saved.status, 303);
+  assert.equal(saved.headers.get('Location'), '/owner/logs');
+  assert.equal(saved.headers.get('Cache-Control'), 'no-store');
+  await send('thread_suppressed');
+  await send('thread_failed', 'failed');
+  const html = await (await open(env)).text();
+  assert.match(html, /value="off" checked/);
+  assert.doesNotMatch(html, /thread_suppressed/);
+  assert.deepEqual(listed(html), ['Thread message failed thread_failed', 'Thread message sent thread_before']);
+  assert.equal((await post('activity_log=on')).status, 303);
+  await send('thread_after');
+  assert.deepEqual(listed(await (await open(env, '?kind=activity&status=sent')).text()), ['Thread message sent thread_after', 'Thread message sent thread_before']);
+  env.DB.raw.exec('DROP TABLE state');
+  assert.equal((await post(off)).status, 503);
+  await send('thread_unreadable');
+  await send('thread_essential', 'failed');
+  assert.deepEqual(env.DB.raw.prepare('SELECT detail FROM gateway_log ORDER BY id DESC LIMIT 2').all().map(row => row.detail),
+    ['thread_essential', 'thread_after']);
+});
+
+test('missing profile keys link to owner-only secret names, not values or inputs', async t => {
+  const env = bridge(t);
+  delete env.CAPY_KIWI_API_KEY;
+  assert.match(await (await open(env)).text(), /href="\/approve#key-setup"/);
+  const home = async headers => (await worker.fetch(new Request(ORIGIN + '/approve', { headers }), env)).text();
+  assert.doesNotMatch(await home({}), /key-setup|CAPY_KIWI_API_KEY/);
+  const html = await home({ 'Cf-Access-Jwt-Assertion': await ownerJwt(env) });
+  const setup = html.split('<section id="key-setup">')[1].split('</section>')[0];
+  assert.match(setup, /Configured.*Kiwi &amp; friends &lt;test&gt;.*Missing key.*CAPY_KIWI_API_KEY/);
+  assert.doesNotMatch(setup, /<input|<form/);
+  assert.ok(!html.includes(env.CAPY_API_KEY));
+});
+
+test('scan states distinguish remaining history, stalled passes and failed upstream calls', async t => {
+  const env = bridge(t);
+  const scan = async values => {
+    env.DB.raw.prepare("INSERT OR REPLACE INTO state (identity_id,key,value) VALUES ('kiwi','last_scan',?)").run(JSON.stringify(values));
+    return (await open(env)).text();
+  };
+  assert.match(await scan({ result: 'ok', backlog: { threads: 0, issues: 0 } }), /Caught up/);
+  assert.match(await scan({ result: 'ok', pages: 4, backlog: { threads: 7 } }), /Catching up.*4 pages · 7 pending/);
+  assert.match(await scan({ result: 'scan_incomplete', progressed: true, checked: 3 }), /Catching up · 3 checked/);
+  assert.match(await scan({ result: 'scan_out_of_time', progressed: false }), /Stalled/);
+  assert.match(await scan({ result: 'scan_incomplete', progressed: true, stop: 'cursor_cycle' }), /Stalled/);
+  assert.match(await scan({ result: 'capy_unavailable', progressed: true }), /Error: capy_unavailable/);
+  insert(env, [{ kind: 'scan', status: 'incomplete', reason: 'scan_incomplete', detail: '3 checked' },
+    { kind: 'scan', status: 'catching up', detail: '14 pages · 3 checked' }]);
+  assert.deepEqual(listed(await (await open(env, '?kind=scan')).text()), ['Scan catching up 3 checked', 'Scan incomplete 3 checked']);
+  assert.deepEqual(listed(await (await open(env, '?status=catching+up')).text()), ['Scan catching up 3 checked']);
 });
 
 test('everything the page shows is escaped, filters it does not know are ignored, and no key is shown', async t => {
@@ -119,7 +184,7 @@ test('profiles show their health and waiting wakes; uncertain and stuck writes a
   assert.match(html, /<span class="name">Juno<\/span><span class="tag t-good">ok<\/span>/);
   assert.match(html, /<span class="name">Kiwi &amp; friends &lt;test&gt;<\/span>/);
   assert.match(html, /No write is uncertain or stuck\./);
-  assert.match(html, /<a href="\/owner\/logs">Logs<\/a>/);
+  assert.match(html, /<a href="\/owner\/logs" aria-current="page">Logs<\/a>/);
   const operation = env.DB.raw.prepare('PRAGMA table_info(ownership_operations)').all().map(column => column.name);
   assert.ok(operation.includes('operation'));
   env.DB.raw.exec('PRAGMA ignore_check_constraints = ON; PRAGMA foreign_keys = OFF');
