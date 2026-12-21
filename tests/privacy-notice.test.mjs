@@ -60,3 +60,21 @@ test('operator text and addresses cannot inject markup', () => {
   assert.equal((line.match(/<a /g) ?? []).length, 1);
   for (const contact of ['x'.repeat(201), 'two\nlines', '', 5]) assert.ok(privacyNotice({ OPERATOR_CONTACT: contact }).includes('run by its operator, not by Capy'));
 });
+
+test('with several profiles and none chosen yet, the sign-in page and the owner\'s review say the owner chooses the connection', async t => {
+  const env = { ...environment(), J: 'capy_test_j', W: 'capy_test_w', BRIDGE_IDENTITIES_JSON: JSON.stringify({
+    juno: { name: 'Juno', credential_binding: 'J', actor_id: 'user_juno', target: 'juno', project_ids: '*', enabled: true },
+    willow: { name: 'Willow', credential_binding: 'W', actor_id: 'user_willow', target: 'willow', project_ids: ['project_harbor'], enabled: true } }) };
+  const CHOOSES = 'Approving lets that app read and change Capy data as the connection the owner chooses, in the projects that connection can reach.';
+  const s = await signIn(env);
+  assert.ok(s.html.includes(CHOOSES));
+  assert.doesNotMatch(s.html, /every project that key can reach|as <strong>/);
+  assert.ok(privacyNotice(env).includes(CHOOSES), 'the review before a pick');
+  // Once a profile is chosen or requested, the notice names it; a sole profile and a legacy install keep their wording.
+  assert.match(privacyNotice(env, { name: 'Willow', projectIds: ['project_harbor'] }), /as <strong>Willow<\/strong>, in 1 approved projects\./);
+  const requested = await signIn(env, 'w'.repeat(50), undefined, undefined, 'willow');
+  assert.match(requested.html, /Approving the connection you asked for lets that app read and change Capy data as <strong>Willow<\/strong>/);
+  assert.match(privacyNotice(environment()), /with the operator's Capy API key, in every project that key can reach\./);
+  const sole = { ...env, BRIDGE_IDENTITIES_JSON: JSON.stringify({ willow: JSON.parse(env.BRIDGE_IDENTITIES_JSON).willow }) };
+  assert.doesNotMatch(privacyNotice(sole), /the owner chooses/);
+});

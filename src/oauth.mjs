@@ -157,7 +157,8 @@ export const page = (title, lines, refresh, status = 200, options = {}) => {
 // A value that does not fit is treated as absent, and the page says no notice was published rather than hide it.
 const html = escapeHtml;
 // With a chosen or sole configured profile the notice states that profile's reach (asked: the sign-in's own request,
-// which the owner may still change); otherwise, as for a legacy install, it speaks of the key itself.
+// which the owner may still change). With several profiles and none chosen yet it says the owner chooses the connection;
+// a legacy install, with no profiles configured, speaks of the key itself.
 export function privacyNotice(env, profile = null, asked = false) {
   let link = null;
   const address = env?.PRIVACY_NOTICE_URL, contact = env?.OPERATOR_CONTACT;
@@ -168,6 +169,7 @@ export function privacyNotice(env, profile = null, asked = false) {
   return 'Before you approve: this connector is run by its operator' + (named ? ' (' + html(named) + ')' : '') + ', not by Capy or by the app you are connecting. ' +
     'Starting this sign-in has already stored a pending request here (a pairing code and the app\'s sign-in details). It expires after ten minutes and is deleted at a later clean-up. ' +
     (profile ? (asked ? 'Approving the connection you asked for' : 'Approving') + ' lets that app read and change Capy data as <strong>' + html(profile.name) + '</strong>, in ' + reachOf(profile.projectIds) + '. '
+      : env && choices(env).length > 1 ? 'Approving lets that app read and change Capy data as the connection the owner chooses, in the projects that connection can reach. '
       : 'Approving lets that app read and change Capy data with the operator\'s Capy API key, in every project that key can reach. ') +
     (link ? '<a href="' + html(link) + '" rel="noopener noreferrer">Read the operator\'s privacy notice</a> first.'
       : 'The operator has not published a privacy notice for this connector.');
