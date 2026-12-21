@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { environment } from './d1.mjs';
-import { approve, call, CALLBACK, continueSignIn, exchangeCode, legacyRpc, REDIRECT, registerClient, rpc, SECRET, signIn, tokens } from './helpers.mjs';
+import { approve, call, CALLBACK, challengeFor, continueSignIn, exchangeCode, legacyRpc, ORIGIN, REDIRECT, registerClient, rpc, SECRET, signIn, tokens } from './helpers.mjs';
 
 const CLAUDE = 'https://claude.ai/api/mcp/auth_callback';
 const HOSTED = 'https://client.example/oauth/callback';
@@ -121,6 +121,35 @@ test('removing a client app or address stops sign-in, codes, tokens and tool acc
     assert.equal(renewed.status, 200);
     assert.equal((await legacyRpc(env, (await renewed.json()).access_token, 'tools/list')).status, 200);
   }
+});
+
+test('removing one of a client\'s addresses stops sign-in, codes and tokens at its other address too', async () => {
+  const OTHER = 'https://client.example/oauth/other', both = { OAUTH_REDIRECT_URIS: HOSTED + ',' + OTHER }, one = { OAUTH_REDIRECT_URIS: OTHER };
+  const env = { ...environment(), ...both };
+  const clientId = (await (await call(env, '/register', { method: 'POST', body: JSON.stringify({ redirect_uris: [HOSTED, OTHER] }) })).json()).client_id;
+  const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: OTHER, state: 'test',
+    code_challenge: challengeFor(VERIFIER), code_challenge_method: 'S256', resource: ORIGIN + '/mcp' });
+  const started = await call(env, '/authorize?' + query), html = await started.text();
+  const pending = { clientId, verifier: VERIFIER, redirect: OTHER, cookie: started.headers.get('Set-Cookie').split(';')[0],
+    request: /request=([A-Za-z0-9_-]+)/.exec(html)[1], pairing: /<strong>([A-Z2-9]{4})-([A-Z2-9]{4})<\/strong>/.exec(html).slice(1).join('') };
+  await approve(env, pending.pairing);
+  Object.assign(env, one);
+  assert.equal((await call(env, '/authorize?' + query)).headers.get('Set-Cookie'), null, 'no new sign-in');
+  assert.equal((await continueSignIn(env, pending)).headers.get('Location'), null, 'no code');
+  Object.assign(env, both);
+  const code = new URL((await continueSignIn(env, pending)).headers.get('Location')).searchParams.get('code');
+  Object.assign(env, one);
+  assert.equal((await exchangeCode(env, pending, code)).status, 400, 'no token');
+  assert.equal(env.DB.raw.prepare('SELECT count(*) AS n FROM oauth_tokens').get().n, 0);
+});
+
+test('a client registration that cannot be read starts no sign-in', async () => {
+  const env = environment(), clientId = (await (await registerClient(env)).json()).client_id;
+  env.DB.raw.prepare('UPDATE oauth_clients SET redirect_uris = ? WHERE id = ?').run('[not json', clientId);
+  const response = await call(env, '/authorize?' + new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT,
+    code_challenge: challengeFor(VERIFIER), code_challenge_method: 'S256' }));
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /Sign-in request not recognised/);
 });
 
 test('OAUTH_CLIENTS still narrows the built-in apps alongside listed addresses', async () => {

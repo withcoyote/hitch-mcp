@@ -2,7 +2,7 @@
 // a request is the owner's only if it carries a token signed by the account's Access keys, issued for this
 // application, unexpired, and for the owner's email. Without the three Access bindings it refuses everyone.
 import { boundedText, unb64 } from './crypto.mjs';
-import { allowedRedirect, clientProfile, page, privacyNotice, profileLabel, resolvedProfileLabel } from './oauth.mjs';
+import { clientProfile, page, privacyNotice, profileLabel, resolvedProfileLabel, signInAdmitted } from './oauth.mjs';
 import { allIdentityEnvironments, approveIdentity, identityId, resolveProfile } from './identities.mjs';
 import { escapeHtml } from './html.mjs';
 
@@ -106,9 +106,7 @@ const appKind = (env, uris) => { try { return clientProfile(JSON.parse(uris), en
 const pending = (env, code, now) => env.DB.prepare('SELECT r.id, r.client_id, r.redirect_uri, r.created_at, r.requested_identity_id, c.redirect_uris FROM oauth_requests r ' +
   'LEFT JOIN oauth_clients c ON c.id = r.client_id WHERE r.pairing_code = ? AND r.approved = 0 AND r.code_hash IS NULL AND r.expires_at > ?').bind(code, now).first();
 // The same test the sign-in itself must pass: the app's registration and this request's address are both still allowed.
-function admitted(env, row) {
-  return Boolean(appKind(env, row.redirect_uris)) && allowedRedirect(row.redirect_uri, env);
-}
+const admitted = (env, row) => signInAdmitted(row.redirect_uris, row.redirect_uri, env);
 
 // The pairing code alone tells the owner nothing about who started the sign-in, and anyone can start one.
 // So the first post only shows the stored request; nothing is approved until the owner confirms that request.

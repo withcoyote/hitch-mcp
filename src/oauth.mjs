@@ -88,14 +88,20 @@ function redirectProfile(value, env) {
   return clients.find(name => CLIENT_REDIRECTS[name](url)) ?? (matchesExtra(url, extra) ? 'other' : null);
 }
 
-export const allowedRedirect = (value, env) => redirectProfile(value, env) !== null;
-
 // The client app is derived from registered redirect addresses, never MCP clientInfo or a tool argument.
 // A registration cannot mix apps: otherwise a Claude sign-in could acquire ChatGPT event capabilities.
 export function clientProfile(uris, env) {
   if (!Array.isArray(uris) || !uris.length) return null;
   const profiles = new Set(uris.map(uri => redirectProfile(uri, env)));
   return profiles.size === 1 ? [...profiles][0] : null;
+}
+
+// The one rule every step that starts a sign-in, approves it or issues a code or token applies: the client's whole
+// registration (stored JSON) is still admitted as one app, and the request's address is one of its registered addresses.
+export function signInAdmitted(registered, redirect, env) {
+  let uris;
+  try { uris = JSON.parse(registered); } catch { return false; }
+  return clientProfile(uris, env) !== null && uris.includes(redirect);
 }
 
 export async function clientProfileOfGrant(env, grant, now) {
@@ -198,7 +204,7 @@ export async function authorize(request, env, now = Date.now()) {
   const redirect = q.get('redirect_uri') ?? '';
   // A request with an unknown client or redirect address is never redirected anywhere. The address is checked
   // against the setting again, so a client registered before its app was switched off cannot start a sign-in.
-  if (!client || !JSON.parse(client.redirect_uris).includes(redirect) || !allowedRedirect(redirect, env)) return page('Sign-in request not recognised', ['This sign-in request did not come from a registered app.']);
+  if (!client || !signInAdmitted(client.redirect_uris, redirect, env)) return page('Sign-in request not recognised', ['This sign-in request did not come from a registered app.']);
   const fail = error => Response.redirect(redirect + '?' + new URLSearchParams({ error, iss: issuer(request), ...(q.get('state') ? { state: q.get('state') } : {}) }), 302);
   if (q.get('response_type') !== 'code') return fail('unsupported_response_type');
   if (q.get('code_challenge_method') !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(q.get('code_challenge') ?? '')) return fail('invalid_request');
@@ -240,12 +246,12 @@ export async function continueAuthorization(request, env, now) {
   const id = new URL(request.url).searchParams.get('request') ?? '';
   const browser = /(?:^|;\s*)bridge_signin=([A-Za-z0-9_-]{20,100})/.exec(request.headers.get('Cookie') ?? '')?.[1] ?? '';
   const browserHash = await sha256hex(browser);
-  const row = await env.DB.prepare('SELECT r.*, gi.identity_id FROM oauth_requests r LEFT JOIN oauth_grant_identities gi ON gi.grant_id = r.id ' +
-    'WHERE r.id = ? AND r.browser_hash = ? AND r.expires_at > ?').bind(id, browserHash, clock()).first();
+  const row = await env.DB.prepare('SELECT r.*, gi.identity_id, c.redirect_uris FROM oauth_requests r LEFT JOIN oauth_grant_identities gi ON gi.grant_id = r.id ' +
+    'LEFT JOIN oauth_clients c ON c.id = r.client_id WHERE r.id = ? AND r.browser_hash = ? AND r.expires_at > ?').bind(id, browserHash, clock()).first();
   if (!row || row.expires_at <= clock()) return page('Sign-in expired', ['Start the connection again from the app you were connecting.']);
   // The setting is checked again here and at the token endpoint: a client app or address removed after a
   // sign-in started gets no code and no token, whatever was approved in the meantime.
-  if (!allowedRedirect(row.redirect_uri, env)) return page('Sign-in request not recognised', ['This sign-in request did not come from a registered app.']);
+  if (!signInAdmitted(row.redirect_uris, row.redirect_uri, env)) return page('Sign-in request not recognised', ['This sign-in request did not come from a registered app.']);
   if (row.code_hash) return page('Sign-in already completed', ['You can close this page.']);
   if (!row.approved) return waiting(request, env, id, row.pairing_code, row.requested_identity_id ? resolveProfile(env, row.requested_identity_id) : null);
   const code = randomToken(32);
@@ -283,10 +289,11 @@ export async function token(request, env, now) {
 
   if (form.get('grant_type') === 'authorization_code') {
     const codeHash = await sha256hex(form.get('code') ?? '');
-    const row = await env.DB.prepare('SELECT r.*, gi.identity_id FROM oauth_requests r LEFT JOIN oauth_grant_identities gi ON gi.grant_id = r.id WHERE r.code_hash = ?').bind(codeHash).first();
+    const row = await env.DB.prepare('SELECT r.*, gi.identity_id, c.redirect_uris FROM oauth_requests r LEFT JOIN oauth_grant_identities gi ON gi.grant_id = r.id ' +
+      'LEFT JOIN oauth_clients c ON c.id = r.client_id WHERE r.code_hash = ?').bind(codeHash).first();
     const valid = row && row.approved === 1 && row.expires_at > clock() && row.client_id === clientId && row.redirect_uri === form.get('redirect_uri') &&
       b64url(await sha256(form.get('code_verifier') ?? '')) === row.code_challenge && resolveProfile(env, row.identity_id) &&
-      allowedRedirect(row.redirect_uri, env);
+      signInAdmitted(row.redirect_uris, row.redirect_uri, env);
     const spend = env.DB.prepare('DELETE FROM oauth_requests WHERE code_hash = ?').bind(codeHash);
     // A code presented with the wrong details is spent as well, so it cannot be tried again. An unknown code has nothing to spend.
     if (!valid) { if (row) await spend.run(); return oauthError('invalid_grant'); }
