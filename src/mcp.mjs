@@ -11,6 +11,7 @@ import { capyOperation, capyTools, failure, offered } from './capytools.mjs';
 import { addWatch, removeWatch, watches } from './threads.mjs';
 import { crewTools } from './crew.mjs';
 import { crewStatus } from './crew-status.mjs';
+import { workEvidenceTools } from './work-evidence.mjs';
 import { workerReadiness } from './worker-readiness.mjs';
 import { resourcePlanningTools } from './resource-planning.mjs';
 import { usageTools } from './usage.mjs';
@@ -81,7 +82,7 @@ function server(env, grant, client, ctx, diagnostic, origin) {
   const continuity = continuityTools(env, ordinaryTools);
   // Watching a thread only matters to a client that can subscribe to wakes, so only that client may change the list.
   const ownTools = bridgeTools.filter(tool => client === 'chatgpt' || !WATCH_CHANGES.has(tool.name));
-  const tools = [...ownTools, ...ordinaryTools, ...continuity, ...crewTools(env), ...connectionDelegationTools(env),
+  const tools = [...ownTools, ...ordinaryTools, ...workEvidenceTools, ...continuity, ...crewTools(env), ...connectionDelegationTools(env),
     ...(client === 'chatgpt' ? chatRoutingTools(env) : []), ...resourcePlanningTools(env), ...usageTools(env),
     ...(!restrictedIdentity(env) ? workspaceAgentTools(env) : []), ...profileTools(env),
     ...ownershipTools(env, (e, g, reference) => resolveWorkResource(e, reference)), ...workFeedbackTools(env)];

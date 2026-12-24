@@ -35,3 +35,6 @@ Write one brief the receiver can act on without the conversation, send it once, 
 ## Keep out
 
 No credentials, keys or private data in a brief unless the user put them there on purpose and confirmed it. Do not start, interrupt or cancel other work as a side effect.
+
+### A send with an uncertain answer
+If listed, `bridge_message_receipt_check` accepts the original thread ID plus either (1) the event ID returned by the original send, or (2) the original client key and a **real cursor from before** that send. Never invent a cursor; without either reference, report the uncertainty instead of scanning the whole conversation. A key check inspects one page of at most 20 later events; it returns a matching ID only if the bridge also recorded that exact event as posted by the same profile in that thread. A key alone doesn't prove who sent it, and an event's presence is not proof someone read it or finished the work. A missing match does not mean the send failed. This check cannot resend, replace, cancel, settle or release an uncertain write; do not try those as follow-up actions.

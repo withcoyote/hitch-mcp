@@ -35,3 +35,6 @@ Never say that tests pass, that something is merged, deployed or live, or that a
 ## Output
 
 A short list grouped as: needs your decision; blocked; in progress; done with receipts; not verified. Offer follow-up messages as drafts only.
+
+### A specific automation run
+When `bridge_automation_run_evidence` is available and you already know the automation and run IDs, use it to check those exact IDs. It reads at most the 20 most recent run rows and the linked thread's status, not its transcript. Report the run record and thread separately. A completed automation can have an idle thread without a verified commit, passing test, published artifact or deployment. If the link is unverified or the run is outside this window, say so. Get actual acceptance evidence separately before calling work done.
