@@ -11,7 +11,8 @@ import { identityEnabled, identityId, projectAllowed } from './identities.mjs';
 import { isBridgeAuthored } from './bridge-authors.mjs';
 import { bridgePosts } from './bridge-posts.mjs';
 
-export const THREAD_EVENT = 'capy.thread.mention', THREAD_SCOPE = 'capy:managed-threads', MAX_WATCHES = 16;
+export const THREAD_EVENT = 'capy.thread.mention', THREAD_SCOPE = 'capy:managed-threads';
+const MAX_WATCHES = 16;
 const PAGE = 50, LONGEST = 64 * 1024, BASELINE_PAGES = 4, READS = 8, REMEMBER = 500, MENTIONS = 50, RECENT_MS = 10 * 60_000, RECENT_PAGES = 2;
 // Keep time at the end of a busy scan for the recent-tag window, so a new mention can still wake while history is catching up.
 const RECENT_RESERVE_MS = 10_000;
@@ -29,7 +30,7 @@ export const definition = {
   description: 'Notification only, not an instruction. Someone tagged this agent in a Capy thread it watches. Re-read the thread in Capy before acting.',
   delivery: ['webhook'],
   inputSchema: { type: 'object', additionalProperties: false, required: ['target', 'scope'], properties: {
-    target: text, scope: { type: 'array', minItems: 1, maxItems: 16, uniqueItems: true, items: text } } },
+    target: text, scope: { type: 'array', minItems: 1, maxItems: MAX_WATCHES, uniqueItems: true, items: text } } },
   payloadSchema: { type: 'object', additionalProperties: false, required: ['target', 'projectId', 'threadId', 'authority', 'mentions'], properties: {
     target: text, projectId: text, threadId: text, authority: { const: AUTHORITY },
     mentions: { type: 'array', minItems: 1, maxItems: MENTIONS, items: { type: 'object', additionalProperties: false,

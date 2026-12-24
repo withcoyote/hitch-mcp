@@ -61,6 +61,19 @@ test('an owned thread create with an unlisted model is refused before any owners
   assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM ownership_creations').first()).n, 0);
 });
 
+test('a model ID with conflicting payer routes cannot start a thread or reserve an ownership intent', async t => {
+  const env = identityEnvironment(true), f = fakeIdentityCapy(t), crew = await connection(env, 'tundra_crew');
+  const worker = (await crew.tool('bridge_worker_register', { name: 'Build', role: 'orchestrator' })).structuredContent;
+  const row = catalog.items[0];
+  f.intercept(call => call.path === '/api/v1/models' ? Response.json({ items: [row, { ...row, route: 'capy' }] })
+    : call.method === 'POST' && call.path === '/api/v1/threads' ? Response.json({ id: 'thread_mock', projectId: HARBOR }) : null);
+  const answer = await crew.tool('capy_thread_create', { projectId: HARBOR, requestId: 'ambiguous-model', message: 'Build',
+    model: { modelId: row.id }, bridge_owner: { worker_id: worker.worker_id, worker_token: worker.worker_token, request_id: 'ambiguous-model' } });
+  assert.deepEqual(answer.structuredContent?.error, { code: 'model_check_unavailable', reason: 'ambiguous_model_id' });
+  assert.deepEqual(f.calls.map(c => c.method + ' ' + c.path), ['GET /api/v1/models']);
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM ownership_creations').first()).n, 0);
+});
+
 test('the thread choice can be allowed for named profiles only, and a refused choice reads nothing and records nothing', async t => {
   const env = { ...fixture(true), CAPY_THREAD_CHOICE_ENABLED: '["kiwi_crew"]' }, f = fakeIdentityCapy(t);
   const kiwi = await connection(env, 'kiwi_crew'), crew = await connection(env, 'tundra_crew');

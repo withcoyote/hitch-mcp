@@ -160,10 +160,12 @@ const MODEL_FLAGS = ['fast', 'pro', 'ultrafast'];
 const isModel = model => typeof model?.id === 'string' && typeof model.name === 'string' && typeof model.route === 'string'
   && Array.isArray(model.reasoningModes) && model.reasoningModes.every(mode => typeof mode === 'string' && mode.length <= 64)
   && MODEL_FLAGS.every(flag => typeof model[flag] === 'boolean');
+const modelRows = data => Array.isArray(data?.items) && data.items.every(isModel) ? data.items : null;
 export function modelCatalog(data) {
-  if (!Array.isArray(data.items) || !data.items.every(isModel)) return null;
+  const rows = modelRows(data);
+  if (!rows) return null;
   const source = data.default?.source;
-  return { items: data.items.map(({ id, name, route, reasoningModes, fast, pro, ultrafast }) =>
+  return { items: rows.map(({ id, name, route, reasoningModes, fast, pro, ultrafast }) =>
     ({ id, name, paidBy: Object.hasOwn(PAID_BY, route) ? PAID_BY[route] : 'unknown', reasoningModes: reasoningModes.filter(mode => REASONING_MODES.includes(mode)), modes: { fast, pro, ultrafast } })),
   default: typeof data.default?.modelId === 'string'
     ? { modelId: data.default.modelId, source: DEFAULT_SOURCES.includes(source) ? source : null } : null };
@@ -174,9 +176,13 @@ export const MODEL_CHECKED = Symbol('model checked');
 export async function checkModel(env, selection) {
   if (!validModel(selection).valid) return failure('invalid_arguments', { reason: 'model_invalid' });
   const answer = await send(env, 'GET', '/api/v1/models');
-  if (answer.failed || !Array.isArray(answer.data?.items) || !answer.data.items.every(isModel)) return failure('model_check_unavailable');
-  const model = answer.data.items.find(item => item.id === selection.modelId);
-  if (!model) return failure('invalid_arguments', { reason: 'model_not_available' });
+  const rows = answer.failed ? null : modelRows(answer.data);
+  if (!rows) return failure('model_check_unavailable');
+  const matches = rows.filter(item => item.id === selection.modelId);
+  if (!matches.length) return failure('invalid_arguments', { reason: 'model_not_available' });
+  // The create call takes only an ID; a duplicate could refer to a different payer or supported modes.
+  if (matches.length !== 1) return failure('model_check_unavailable', { reason: 'ambiguous_model_id' });
+  const [model] = matches;
   if (selection.reasoningMode !== undefined && !model.reasoningModes.includes(selection.reasoningMode))
     return failure('invalid_arguments', { reason: 'reasoning_mode_not_supported', supportedReasoningModes: model.reasoningModes.filter(mode => REASONING_MODES.includes(mode)) });
   const unsupported = Object.entries(selection.modes ?? {}).filter(([flag, on]) => on && !model[flag]).map(([flag]) => flag);
@@ -302,7 +308,7 @@ export function configuredCapyTool(env, tool) {
   return { ...tool, inputSchema, description };
 }
 
-export { failure, toolResult };
+export { failure };
 
 // Labelled or not, text that opens with another name's "[Name · assistant]" label is refused: other profiles, and
 // older relays, still label their posts, so a reader can take that label as who wrote the message.

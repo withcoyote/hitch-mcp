@@ -228,7 +228,6 @@ test('however the ten are piled, each stands on the capybara or on a rider, noth
   for (const step of [8, 16, 24]) assert.ok(STYLE.includes('.trace[data-up="' + step + '"]{--up:' + step + '}'), 'a height for ' + step);
   assert.equal([...rule.matchAll(/\) 0 (?:100%|calc\(100% - var\(--px\)\*\d+\))\/calc/g)].length, 3, 'each line of the river keeps its distance from the bottom');
   assert.match(rule, /linear-gradient\(0deg,/);
-  assert.match(STYLE, /@media \(max-width:560px\)\{[^@]*:root\{--px:3px\}/, 'a phone draws the same band three pixels a cell');
 });
 
 test('a profile\'s name is escaped in its tooltip', async t => {

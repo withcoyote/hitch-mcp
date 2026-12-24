@@ -20,8 +20,8 @@ const redirectTo = url => new Response(null, { status: 302, headers: { Location:
   'X-Content-Type-Options': 'nosniff' } });
 const oauthError = (error, status = 400) => json({ error }, status);
 
-export const issuer = request => new URL(request.url).origin;
-export const resource = request => issuer(request) + '/mcp';
+const issuer = request => new URL(request.url).origin;
+const resource = request => issuer(request) + '/mcp';
 
 export function metadata(request) {
   const origin = issuer(request), path = new URL(request.url).pathname;
