@@ -91,7 +91,7 @@ Use [capy-agent-evals](../skills/capy-agent-evals/SKILL.md) for bounded sampling
 
 ## Tool notes
 
-`tools/list` is the source of truth for what a connection can call. A default install offers 70 tools, and your settings add or remove some.
+`tools/list` is the source of truth for what a connection can call. A default install offers 74 tools, and your settings add or remove some.
 
 | To | Do this |
 |---|---|
@@ -99,6 +99,10 @@ Use [capy-agent-evals](../skills/capy-agent-evals/SKILL.md) for bounded sampling
 | Upload and attach a file | `capy_file_upload` sends one file up to 1 MiB inline; `capy_files_prepare_upload` prepares larger files for the client to PUT. Pass the returned `fileId` in `files` on `capy_message_send`, `capy_issue_create`, `capy_issue_update` or `capy_issue_comment`. A project-limited connection must also pass `projectId` on the upload, matching the issue or thread's project; the file can be attached only to that project. |
 | Start a crew thread | Pass `captainId` to `capy_thread_create` for a Captain in the same project. The new thread reports to that Captain and inherits its visibility. Unavailable when `OWNERSHIP_ENABLED` is on. |
 | List threads or create one | `capy_threads_list` and `capy_thread_create` both require `projectId`. |
+| Check one model without starting work | `bridge_model_readiness`: pass the exact project and model IDs and optionally the required payer or reasoning mode. A readable project and an eligible connection catalog do **not** prove project-level execution, a subscription balance, or approval to spend. Unknown modes and unknown payers stay unknown. |
+| Find an automation | `bridge_find_automations`: pass one permitted project; optionally match an exact name (case-insensitive). It examines at most 20 rows per page, sends no name search upstream, returns no prompts/triggers, and does not fan out. Follow `nextCursor` even if the current page has no matches. |
+| Check whether a run finished | `bridge_automation_run_evidence` reads the run and its verified same-project thread. This can show reported lifecycle state, not working output, deployment or a successful test. |
+| Reconcile an uncertain send | `bridge_message_receipt_check` needs the original thread plus either the event ID or the original client key and pre-send cursor. It checks one bounded page or exact event, never replays a send or changes a fence. No match does not prove the message failed. |
 | Choose a model or machine size | Offered only when [`CAPY_THREAD_CHOICE_ENABLED`](../INSTALL.md#choosing-a-model-and-machine-size) is set. `capy_thread_create` then accepts `model` (`modelId`, `reasoningMode`, and the `fast`, `pro` or `ultrafast` modes) and `machineSize`. A model, reasoning mode or mode that `capy_models_list` does not include for the same key is refused, and nothing is created. |
 | List docks | With machine selection on and a connection that is not limited to specific projects, `capy_docks_list` returns organization docks and pools. It cannot discover paired devices. |
 | Choose a machine | With machine selection on, a new thread can name a `dock` or a `device`. Project-limited connections cannot call `capy_docks_list` or choose a target. A dock id seen in a permitted read grants no access to that dock. |

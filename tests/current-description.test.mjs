@@ -8,12 +8,12 @@ import { environment } from './d1.mjs';
 import { fakeCapy, rpc, tokens } from './helpers.mjs';
 import { OPTIONAL_WRITES } from '../src/capytools.mjs';
 
-const PLAIN_SHAPE = '2acad947b834b3184ee59aebd701a1630cf47cc10979b3425457f8572a7d2a71';
-const WRITER_SHAPE = '6dfed481156154ba5f0fffca28e3bfcc90ec9419177394a8e49d8e1ebf13d0b7';
-const ALL_SHAPE = '1bc22bdedb91d5ef7e3899ff281406a6d9348081680a5ca915d1bcf7d4290d26';
+const PLAIN_SHAPE = '05d139453722d67f30c64e392ecdb544ff891debb05b1bf0a474610a63d09c23';
+const WRITER_SHAPE = 'aa215a440fe1ab641955bedd79896a61e8af5d3d77030efecd18675e20e67ea4';
+const ALL_SHAPE = '761471b8c5f61f1350d3a4c4cc37acb847567012e7d07aeba4d706d5e10aaf55';
 // The same three with CAPY_THREAD_CHOICE_ENABLED: capy_thread_create also has model and machineSize.
-const CHOICE_SHAPES = ['ae1e98b2c2bbe4d5335006e3dd20a3ea8c46cf5c9cd63386352b781c876cfe40',
-  '4b4ab16f566035d8e9e45928a6b7990a1ecb3989a938185f030a1fe4ee21a463', '071cf6334b1d14f077cd0c3b9b5520230a5bf4f6263deaf7bf26f59fbe07c245'];
+const CHOICE_SHAPES = ['309fec428f2180add8d877ed2f2aade408cd8e3b14c7be5424de2975a1bcc97f',
+  '2cea3d534de6d75a5ae9a69e0329d9e73082d5231187cc4de7db33db3eb6af4a', 'cdc738e66ef1bd1d6d239c09a7e75a6ed6a3790fb0dea89df29cce41bcc8be41'];
 const sha = value => createHash('sha256').update(value).digest('hex');
 async function connected(t, settings = {}) {
   const env = { ...environment(), ...settings }, access = (await tokens(env)).body.access_token, { capy } = fakeCapy(t), sent = [];
@@ -31,7 +31,7 @@ test('the tools, their fields and their required fields are exactly the reviewed
   const writes = { CAPY_OPTIONAL_WRITES: OPTIONAL_WRITES.join(',') };
   const plain = await (await connected(t)).tools(), writer = await (await connected(t, writes)).tools();
   const all = await (await connected(t, { ...writes, CAPY_EXECUTION_TARGETS_ENABLED: 'true' })).tools();
-  assert.deepEqual([plain.length, writer.length, all.length], [70, 75, 76]);
+  assert.deepEqual([plain.length, writer.length, all.length], [74, 79, 80]);
   // Pinned from the reviewed catalogue. A new field on any existing tool, a field that stops being required, or a
   // tool that appears or disappears changes these, and has to be reviewed before the pin moves.
   assert.deepEqual([shape(plain), shape(writer), shape(all)], [PLAIN_SHAPE, WRITER_SHAPE, ALL_SHAPE]);

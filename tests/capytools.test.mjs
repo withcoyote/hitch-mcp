@@ -51,15 +51,16 @@ test('offers the bridge tools, the kept Capy operations and the inline upload, a
   assert.deepEqual(OPTIONAL_WRITES, CURRENT_WRITES);
   assert.deepEqual([...OPERATIONS].sort(), KEPT);
   const kept = contract.operations.filter(op => KEPT.includes(op.operation_id));
+  const inspectionReads = ['bridge_automation_run_evidence', 'bridge_message_receipt_check', 'bridge_model_readiness', 'bridge_find_automations'];
   assert.equal(kept.length, 62);
-  assert.deepEqual(listed.map(tool => tool.name), ['bridge_status', 'bridge_thread_watch_list', 'bridge_thread_watch_add', 'bridge_thread_watch_remove', ...kept.map(op => op.name), ...currentReads, ...currentWrites, 'capy_file_upload']);
+  assert.deepEqual(listed.map(tool => tool.name), ['bridge_status', 'bridge_thread_watch_list', 'bridge_thread_watch_add', 'bridge_thread_watch_remove', ...kept.map(op => op.name), ...currentReads, ...currentWrites, 'capy_file_upload', ...inspectionReads]);
   for (const name of ['capy_issue_comment', 'capy_message_send', 'capy_thread_create', 'capy_users_list', 'capy_files_prepare_upload']) assert.ok(listed.some(tool => tool.name === name), name);
   const validator = new CfWorkerJsonSchemaValidator();
   for (const tool of listed.slice(4)) {
     validator.getValidator(tool.inputSchema);
     for (const [, name] of JSON.stringify(tool.inputSchema.properties).matchAll(/"#\/\$defs\/([^"]+)"/g)) assert.ok(tool.inputSchema.$defs[name], tool.name + ' ' + name);
     const op = kept.find(o => o.name === tool.name);
-    assert.equal(tool.annotations.readOnlyHint, op ? op.method === 'GET' : currentReads.includes(tool.name), tool.name);
+    assert.equal(tool.annotations.readOnlyHint, op ? op.method === 'GET' : currentReads.includes(tool.name) || inspectionReads.includes(tool.name), tool.name);
     assert.equal(tool.annotations.destructiveHint, !tool.annotations.readOnlyHint, tool.name);
   }
   assert.deepEqual(kept.filter(op => op.method !== 'GET').map(op => op.operation_id).sort(), WRITES);
@@ -266,8 +267,6 @@ test('a Worker lists and performs only the newer writes its setting names, and n
   const reader = await bridge(t), writer = await bridge(t, 'tundra', WRITER);
   const names = async w => (await w.listed()).map(tool => tool.name);
   const readerNames = await names(reader), writerNames = await names(writer);
-  assert.equal(readerNames.length, 70);
-  assert.equal(writerNames.length, 75);
   assert.deepEqual(writerNames.filter(name => !readerNames.includes(name)), CURRENT_WRITES);
   assert.deepEqual(readerNames, writerNames.filter(name => !CURRENT_WRITES.includes(name)));
   for (const name of CURRENT_READS) assert.ok(readerNames.includes(name), name);

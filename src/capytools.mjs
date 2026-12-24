@@ -89,7 +89,7 @@ MODEL_INPUT.properties.modelId = { type: 'string', minLength: 1, maxLength: 191,
 MODEL_INPUT.properties.modes = { ...MODEL_INPUT.properties.modes, properties: Object.fromEntries(['fast', 'pro', 'ultrafast'].map(flag => [flag, { type: 'boolean' }])) };
 const validModel = new CfWorkerJsonSchemaValidator().getValidator(MODEL_INPUT);
 // A catalog may list reasoning modes newer than the pinned description; only the ones a thread can be created with are offered.
-const REASONING_MODES = MODEL_INPUT.properties.reasoningMode.enum;
+export const REASONING_MODES = MODEL_INPUT.properties.reasoningMode.enum;
 const pathId = name => ({ name, in: 'path', required: true, schema: ID_INPUT });
 const AUTOMATION = pathId('automationId'), CAPTAIN = pathId('captainId');
 const REPO = { type: 'string', maxLength: 140, pattern: '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' };
@@ -160,7 +160,7 @@ const MODEL_FLAGS = ['fast', 'pro', 'ultrafast'];
 const isModel = model => typeof model?.id === 'string' && typeof model.name === 'string' && typeof model.route === 'string'
   && Array.isArray(model.reasoningModes) && model.reasoningModes.every(mode => typeof mode === 'string' && mode.length <= 64)
   && MODEL_FLAGS.every(flag => typeof model[flag] === 'boolean');
-function modelCatalog(data) {
+export function modelCatalog(data) {
   if (!Array.isArray(data.items) || !data.items.every(isModel)) return null;
   const source = data.default?.source;
   return { items: data.items.map(({ id, name, route, reasoningModes, fast, pro, ultrafast }) =>

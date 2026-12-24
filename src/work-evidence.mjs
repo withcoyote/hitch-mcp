@@ -1,8 +1,8 @@
 // Point reads only. No writes, fence settlement, retry, transcript search or subscription.
 // Resource IDs come from the caller or an authorized run, never from free-form text.
-import { capy, CapyError } from './capy.mjs';
-import { identityEnabled, identityId, projectAllowed, resolveIdentityEnvironment } from './identities.mjs';
-import { toolResult, failure } from './results.mjs';
+import { CapyError } from './capy.mjs';
+import { identityId, projectAllowed } from './identities.mjs';
+import { fixed, observationHints as annotations, observe } from './read-observation.mjs';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,190}$/, EVENT = /^[A-Za-z0-9_-]{13,26}$/;
 const valid = (value, pattern = ID) => typeof value === 'string' && pattern.test(value);
@@ -13,29 +13,9 @@ const simple = (args, keys) => args !== null && typeof args === 'object' && !Arr
 const RUN = new Set(['queued','running','completed','failed','skipped','cancelled']);
 const THREAD = new Set(['working','waiting','idle','failed','archived']);
 const CAP = 20;
-const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: true, idempotentHint: true };
-const fixed = reason => { throw new CapyError(reason); };
 const okProject = (env, row, id) => row?.id === id && projectAllowed(env, row.projectId);
 const date = value => typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value)
   && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
-
-// Recheck between GETs and before returning even a partial observation. The bound
-// profile keeps its original principal/credential/scope; a rotation or grant revocation
-// while waiting cannot authorize either the next lookup or disclosure of the result.
-function observe(fn) {
-  return async (env, args, grant) => {
-    const live = async () => {
-      if (!identityEnabled(env) || !await resolveIdentityEnvironment(env, grant) || !identityEnabled(env)) fixed('identity_unavailable');
-    };
-    const deadline = Date.now() + 8000;
-    const read = async (path, query) => { await live(); return capy(env, path, query, deadline); };
-    try {
-      const data = await fn(env, args, read);
-      await live();
-      return toolResult(data);
-    } catch (error) { return failure(error instanceof CapyError ? error.reason : 'evidence_unavailable'); }
-  };
-}
 
 async function runEvidence(env, args, read) {
   if (!simple(args, ['automationId', 'runId']) || !valid(args.automationId) || !valid(args.runId)) fixed('invalid_arguments');

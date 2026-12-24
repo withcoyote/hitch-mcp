@@ -1,9 +1,11 @@
 {
   "name": "coyote-bridge-capy",
-  "version": "0.1.1",
+  "version": "0.2.0-rc.1",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.13.0" },
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
     "contract": "node tools/contract/generate.mjs",
     "manifest": "node tools/manifest.mjs --write",
