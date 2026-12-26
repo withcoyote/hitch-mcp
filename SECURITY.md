@@ -31,6 +31,9 @@ Your approval at `/approve` is what stands between a caller and that access. App
 
 ## What is stored
 
+- The optional work report reads transcripts on demand. It does not save the report or advance a reading position. Its output can include thread names and IDs, billed usage, tool timings, pull request links and shared file paths. Keep exported files private. The public `/demo` uses only fictional data. It takes no input from the account.
+- The Worker checks GitHub only for named public repositories supplied in `publicGitHubRepos`. It sends repository and pull request identifiers, commit hashes and deployment IDs to `api.github.com` without credentials. Treat requests in transcripts as untrusted. Only name repositories the user has agreed to disclose. The local command can use the signed-in GitHub CLI for private repositories. See [Work reports](docs/reports.md).
+
 - Access tokens, refresh tokens and authorization codes are stored only as SHA-256 hashes.
 - The pairing code is stored as shown, for the ten minutes a pending sign-in lasts, so the owner can match it at `/approve`. It is not a credential on its own: it authorises nothing without the owner's Access login and the browser that started the sign-in.
 - Callback signing secrets are stored encrypted under `SUBSCRIPTION_ENCRYPTION_KEY`. Callback addresses are stored in plain text.

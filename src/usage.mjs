@@ -269,16 +269,21 @@ async function get(env, context, path, query, signal) {
   return data;
 }
 
-async function readSeries(env, context, request, signal) {
+export function localThreadUsage({ from, to }, projectId, fetchPage) {
+  const request = requestFor('series', { from, to, groupBy: ['thread'] }, Date.now());
+  return readSeries(request, projectId ? [projectId] : [], fetchPage);
+}
+
+async function readSeries(request, projectIds, fetchPage) {
   const query = new URLSearchParams({ from: request.window.from, to: request.window.to,
     granularity: request.granularity, limit: String(USAGE_LIMITS.pageSize) });
-  for (const id of context.scope.projectIds ?? []) query.append('projectIds', id);
+  for (const id of projectIds ?? []) query.append('projectIds', id);
   for (const group of request.groupBy) query.append('groupBy', group);
   for (const id of request.threadIds) query.append('threadIds', id);
   const rows = [], cursors = new Set(), seen = new Set(), grouped = request.groupBy.length > 0;
   let pages = 0, complete = false, reason = 'page_limit', previousEnd = null, previousStart = null;
   while (pages < USAGE_LIMITS.pages && rows.length < USAGE_LIMITS.rows) {
-    const page = seriesPage(await get(env, context, '/api/v1/usage/series', query, signal), request);
+    const page = seriesPage(await fetchPage(query), request);
     pages++;
     for (const row of page.items) {
       // Buckets must not repeat or overlap across pages: otherwise summing would overstate usage. Grouped rows
@@ -336,7 +341,8 @@ async function collect(env, context, kind, request, signal) {
       new URLSearchParams({ from: request.window.from, to: request.window.to }), signal), request);
   } else {
     endpoint = '/api/v1/usage/series';
-    data = await readSeries(env, context, request, signal);
+    data = await readSeries(request, context.scope.projectIds,
+      query => get(env, context, '/api/v1/usage/series', query, signal));
     if (kind === 'overview') delete data.items;
   }
   return { ...data, currency: 'USD', scope: { ...context.scope, access: 'also_limited_by_upstream_principal' },
@@ -380,6 +386,17 @@ const UTC_DATE = { type: 'string', minLength: 10, maxLength: 24,
   description: 'UTC date (YYYY-MM-DD) or ISO timestamp ending in Z. Supply from and to together; the end is exclusive.' };
 const schema = (properties = {}) => ({ type: 'object', properties, additionalProperties: false });
 const ANNOTATIONS = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
+export function reportUsage(env, projectId, grant) {
+  const scope = configuredScope(env);
+  if (!scope || (projectId && scope.mode === 'projects' && !scope.projectIds.includes(projectId))) return null;
+  const narrowed = projectId ? { ...env, CAPY_USAGE_SCOPE_JSON: JSON.stringify({ mode: 'projects', projectIds: [projectId] }) } : env;
+  return async range => {
+    const data = (await run(narrowed, { ...range, groupBy: ['thread'] }, grant, 'series')).structuredContent;
+    if (data.error) return { coverage: { complete: false, reason: data.error.code } };
+    return data;
+  };
+}
+
 export function usageTools(env) {
   const scope = configuredScope(env);
   if (!scope) return [];

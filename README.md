@@ -1,16 +1,32 @@
-<p align="center"><img src="docs/images/hitch-hero.gif" alt="A pixel-art capybara swims across a rainy river. A red bird, a robot with a red umbrella and a frog under a lotus leaf arrive one at a time and ride on its back." width="960"></p>
-
 # Hitch MCP
 
-An unofficial MCP gateway for Capy.
+**What did my Capy agents ship this week? What did it cost? What still needs me?**
 
-**MCP gives an assistant a plug. Hitch gives it a seat.**
+Hitch puts the evidence in one report. Follow a [Capy](https://capy.ai) thread to its pull request, see which checks passed and spot two agents editing the same file. Compare billed dollars with last week and see where slow tools used the most time.
 
-Hitch lets ChatGPT, Claude or another MCP client you allow work in [Capy](https://capy.ai): read a Captain's conversation, reply in its thread and hand off work. You run it yourself as one Cloudflare Worker with a D1 database.
+## Try it in 30 seconds
+
+**[Download the interactive demo](https://github.com/withcoyote/hitch-mcp/releases/download/v0.2.0/hitch-demo.html)** and open the file in your browser. Try **Delivery** and expand a row. Then open **Overlap** to see what the checkout changes have in common. The sample is fictional. It works offline without an account.
+
+[![A 30-second tour of Hitch. A weekly review leads to pull request evidence, billed costs, slow tool calls and two pull requests that change checkout/summary.ts.](docs/images/hitch-report.gif)](https://github.com/withcoyote/hitch-mcp/releases/download/v0.2.0/hitch-demo.html)
+
+With Node.js 22.13 or later, you can also make the demo yourself. This downloads the command from the [GitHub release](https://github.com/withcoyote/hitch-mcp/releases/tag/v0.2.0).
+
+```sh
+npx --yes https://github.com/withcoyote/hitch-mcp/releases/download/v0.2.0/hitch-mcp-0.2.0.tgz report --demo --html hitch-demo.html
+```
+
+**[Run it on your work](docs/reports.md)** with a Capy key or a list of GitHub pull requests. The local command needs no Worker. Keep reports with real data private.
+
+## Use Hitch in ChatGPT or Claude
+
+Hitch also lets an MCP client you approve work in [Capy](https://capy.ai). Read a Captain's conversation, reply in its thread and hand off work. You run the connector as one Cloudflare Worker with a D1 database.
 
 > Read the Mobile Captain’s conversation. Who’s waiting on me, and what do they need?
 
-## What it does
+<p align="center"><img src="docs/images/hitch-hero.gif" alt="A pixel-art capybara swims across a rainy river. A red bird, a robot with a red umbrella and a frog under a lotus leaf arrive one at a time and ride on its back." width="600"></p>
+
+### What the connector does
 
 - **Gives each assistant its own seat.** Each one connects as a profile with a name, its own Capy API key and a project list. One Worker serves up to eight profiles. Each profile posts as its own Capy member or service user, so its thread messages go out as written; a profile can still prefix them with a label such as `[Wren · assistant]`.
 - **Keeps the owner in charge.** Every sign-in waits until you approve its pairing code on a page behind Cloudflare Access and choose its profile. You see every live connection and can revoke any of them.
@@ -67,6 +83,7 @@ ChatGPT is admitted by default and Claude is opt-in. Other clients are untested.
 - [Install](INSTALL.md): the full setup, every setting, several profiles, Claude and other clients, wakes.
 - [Operate](docs/operations.md): owner pages, health, problems, upgrades, rollback.
 - [Use](docs/guide.md): workflows for Captains and notes on the tools. There are optional [skills](skills/README.md).
+- [Work reports](docs/reports.md) · [Release notes](CHANGELOG.md)
 - [Security](SECURITY.md) · [Privacy notice template](PRIVACY-NOTICE-TEMPLATE.md) · [Acceptable use](ACCEPTABLE-USE.md)
 - [Contributing](CONTRIBUTING.md) · [For agents](AGENTS.md)
 - [MIT license for original code](LICENSE) · [Dependency notices](THIRD-PARTY-NOTICES.md) · [API provenance](contracts/PROVENANCE.md)

@@ -79,6 +79,8 @@ If Capy holds a message while device access is pending, Hitch marks the write as
 
 ## Read limits
 
+- **Work reports.** `CAPY_REPORTS_ENABLED` adds `bridge_work_report` and the public, fictional `/demo`. No change to D1 or the schedule is needed for reports. With reports on, `bridge_status` lists the tool and server version under `reports`. If the client still has an old list, refresh its tools and start a new chat. A status response shows configuration. To test a read, request one project with `limit: 1` and `pages: 1`, then check the returned window and coverage. See [limits and continuation](reports.md#check-coverage).
+
 The [optional tools](../INSTALL.md#optional-read-tools) run on request. They do not change the watch list or start a background task.
 
 - **Inbox.** Read up to 50 Captains on a page. Keep the filters and pass `nextCursor` unchanged until it is null. The default checks reported Captain flags and at most eight flagged or uncertain rosters, three at once. With catch-up off, `includeAllCrews` checks unflagged rosters within this budget too. The result stops at 100 items. Use `captainId` without a cursor for one unresolved Captain. Inspect the roster directly if the item limit persists. A complete page covers only the requested scope and mode.
@@ -171,6 +173,7 @@ Event subscriptions, wakes and changes to the thread watch list are offered to C
 
 | Date (2026) | What was checked | What it did not cover |
 |---|---|---|
+| 26 December | Node 22.20.0 with the 26 December API description. The compiled Worker served the opt-in work report over both test transports. The offline demo worked in Chrome at widths from 320 to 1240 pixels, including keyboard navigation. | A new hosted account, a new sign-in or a live production check for a customer project. |
 | 19 December | Full local verify against the 2026-12-19 description on Node 24.22.3. | Node 22.13, and anything hosted or live. |
 | 13 December | Full local verify at revision `1f1d2ee` on Node 22.13.0 and 24.24.0. | Anything hosted or live. |
 | 13 December | Hosted read check: revision `1f1d2ee508d0f47e7d13733fcd9b9be930b3175a` deployed to the author's existing Worker. The active module matched its reviewed build. Health and OAuth metadata answered, anonymous MCP requests were refused, the existing approved ChatGPT connection read `bridge_status` and the live Capy model catalog, and a later scheduled scan reported success. No migration was needed. | A fresh ChatGPT sign-in, any write, a new subscription, and whether a chat woke. |

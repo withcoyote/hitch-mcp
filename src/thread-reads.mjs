@@ -11,19 +11,25 @@ export const threadFields = {
 };
 
 // The transcript and stream omit the project. Resolve it at both ends, including for unrestricted profiles.
-async function checkedThread(env, args, read, access, fn) {
+export async function readCheckedThread(args, read, allowed, fn) {
   const { threadId, projectId } = args;
-  if (projectId && !projectAllowed(env, projectId)) fixed('project_not_permitted');
+  if (projectId && !allowed(projectId)) fixed('project_not_permitted');
   const path = '/threads/' + threadId;
   const thread = await read(path);
-  if (thread?.id !== threadId || !projectAllowed(env, thread.projectId) || (projectId && projectId !== thread.projectId))
+  if (thread?.id !== threadId || !allowed(thread.projectId) || (projectId && projectId !== thread.projectId))
     fixed('project_not_permitted');
-  const { save, ...result } = await fn(env, args, read, { ...access, path, thread });
+  const result = await fn(path, thread);
   const final = await read(path);
-  if (final?.id !== threadId || final.projectId !== thread.projectId || !projectAllowed(env, final.projectId)) fixed('project_not_permitted');
+  if (final?.id !== threadId || final.projectId !== thread.projectId || !allowed(final.projectId)) fixed('project_not_permitted');
   if (result.source === 'transcript') result.status = threadStates.has(final.status) ? final.status : null;
-  if (save) result.positionStorage = await save(access.live);
   return { threadId, projectId: thread.projectId, ...result };
+}
+
+async function checkedThread(env, args, read, access, fn) {
+  const { save, ...result } = await readCheckedThread(args, read, id => projectAllowed(env, id),
+    (path, thread) => fn(env, args, read, { ...access, path, thread }));
+  if (save) result.positionStorage = await save(access.live);
+  return result;
 }
 
 export function observeThread(fn) {

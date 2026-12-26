@@ -1,6 +1,15 @@
 # Changelog
 
-## Under review
+## 0.2.0 · 26 December 2026
+
+### Work reports
+
+- [Try the offline demo](https://github.com/withcoyote/hitch-mcp/releases/download/v0.2.0/hitch-demo.html) or run `node bin/hitch.mjs report --demo` in a checkout before installing dependencies.
+- Follow assignments to pull requests and check the evidence for a merge, deployment and later production test. Compare billed usage, find slow tool calls, review possible duplicate work and see what changed in a week.
+- Run a [local report](docs/reports.md) or enable `CAPY_REPORTS_ENABLED` on the Worker. The public `/demo` shows the same fictional data as the download. Real reports require a connection.
+- Refresh the pinned Capy description for a new install. See [API provenance](contracts/PROVENANCE.md#2026-12-26-qualification). The build still stops on a mismatch.
+
+### Work in Capy
 
 - Ask "What needs me?" after working in Capy. Check current requests and failures across visible projects. Replay activity since the last complete check or a supplied UTC time.
 - Recover a broken progress stream from committed messages. Save scoped page positions across Worker restarts when catch-up is on.
@@ -15,7 +24,7 @@
 
 The [new read settings](INSTALL.md#optional-read-tools) default to off. No new write or background subscription is enabled.
 
-## 0.2.0-rc.1 · Unreleased local candidate
+### Other tools included since v0.1.2
 
 Four new read-only tools help answer everyday questions before starting or retrying work:
 
@@ -28,4 +37,4 @@ If Capy lists the same model ID more than once, Hitch reports it as ambiguous an
 
 Existing tool names, write permissions, ownership fences and approval settings are unchanged. These features do not enable a billing connection, alter an existing thread's model, or create side chats. No new environment variables, credentials or database migration are required **by these four tools**. Install any migrations your existing main-branch revision requires before a separately approved deployment.
 
-This is not a published release. The package and MCP server report the candidate version for local testing. A final release should be reviewed, tested and tagged from the same commit; don't mistake a source tag for a live Worker. The latest preceding public tag checked was `v0.1.2`.
+See [Upgrading](docs/operations.md#upgrading) before deploying. On older installations, catch-up needs migration `0010`. Reports alone need no migration.

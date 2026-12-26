@@ -189,6 +189,10 @@ function aboard(riders) {
 // grows the band upward in steps of 8 cells. The stylesheet has a height for each step up to 24, which no pile passes:
 // a column is three riders at most, and nobody is in it twice.
 const BACK = 9, STATES = ['live', 'steady', 'quiet'];
+export function reportMark() {
+  return '<svg viewBox="0 0 62 23" shape-rendering="crispEdges" aria-hidden="true">' +
+    pixels(CAPYBARA) + '<g transform="translate(0 18)">' + pixels(FOAM) + '</g></svg>';
+}
 function trace(state, riders = null) {
   const kind = STATES.includes(state) ? state : 'flat', { sky, drawn } = aboard(kind === 'flat' ? [] : riders ?? []), up = Math.min(24, Math.ceil(sky / 8) * 8);
   return '<div class="trace" data-s=' + kind + (up ? ' data-up=' + up : '') + '><svg class="sc" viewBox="0 ' + -up + ' 1000 ' + (40 + up) + '" shape-rendering="crispEdges" aria-hidden="true">' +

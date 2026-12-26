@@ -116,6 +116,12 @@ The first recap covers seven days. Later checks start five minutes before the pr
 
 Omit `includeEvidence` for a metadata check with no transcript reads. Omit both inputs for a quick check of Captain flags. Hitch never marks a Capy thread read, sends a message or starts a job as part of this workflow.
 
+## Review a week of work
+
+> Compare the last seven days in Capy with the previous seven. Which assignments have a pull request? What still needs a review? Show billed costs, slow calls and possible duplicate work. Tell me what you could not check. Keep GitHub lookups off.
+
+Use `bridge_work_report` when it appears in the tool list. Check `coverage` before drawing conclusions. Ask for a single project to narrow the report. The weekly review leaves your “What needs me?” position alone. A transcript link by itself counts as unverified. See [Work reports](reports.md) for the offline demo, GitHub checks and how to continue a long thread.
+
 ## Optional read tools
 
 Check the connection’s tool list first. Use project and thread IDs from the active connection. The IDs below are examples.

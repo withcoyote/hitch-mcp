@@ -1,6 +1,6 @@
 import { createMcpHandler, ProtocolError, Server } from '@modelcontextprotocol/server';
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/server/validators/cf-worker';
-import { z } from 'zod';
+import { record, string, unknown } from 'zod';
 import pkg from '../package.json' with { type: 'json' };
 import { serverIcons } from './icons.mjs';
 import { definitions, Refused, status, subscribe, unsubscribe } from './events.mjs';
@@ -15,6 +15,7 @@ import { threadProgress } from './thread-progress.mjs';
 import { recentMessages } from './thread-reads.mjs';
 import { attentionInbox } from './attention.mjs';
 import { catchUpInbox } from './catch-up.mjs';
+import { workReport } from './report-reader.mjs';
 import { workPreflight } from './work-preflight.mjs';
 import { inspectionTools } from './connection-inspection.mjs';
 import { workEvidenceTools } from './work-evidence.mjs';
@@ -34,7 +35,7 @@ import { logEvent } from './gateway-log.mjs';
 import { connectionDelegationTools } from './crew-connection-delegation.mjs';
 import { recordWriteReceipt } from './write-receipts.mjs';
 
-const object = z.record(z.string(), z.unknown());
+const object = record(string(), unknown());
 const validator = new CfWorkerJsonSchemaValidator();
 const input = (properties = {}) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
 const THREAD = input({ thread_id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,159}$' } });
@@ -51,7 +52,10 @@ const bridgeTools = [
       const failed = settled.find(result => result.status === 'rejected');
       if (failed) throw failed.reason;
       const [events, crew, readiness] = settled.map(result => result.value);
-      return { ...events, health_scope: 'legacy_capy_events', crew, readiness };
+      const result = { ...events, health_scope: 'legacy_capy_events', crew, readiness };
+      // An older client catalog can still see that it needs a refresh.
+      if (env.CAPY_REPORTS_ENABLED === 'true') result.reports = { tool: workReport.name, version: pkg.version };
+      return result;
     } },
   { name: 'bridge_thread_watch_list', description: 'List the Capy threads this bridge watches for tags of the agent.',
     inputSchema: input(), annotations: { readOnlyHint: true, ...LOCAL }, run: env => watches(env) },
@@ -91,7 +95,8 @@ function server(env, grant, client, ctx, diagnostic, origin) {
   const planning = resourcePlanningTools(env);
   const overview = env.CAPY_WORK_OVERVIEW_ENABLED === 'true'
     ? [env.CAPY_CATCH_UP_ENABLED === 'true' ? catchUpInbox : attentionInbox, recentMessages, threadProgress, workPreflight(env, planning[0])] : [];
-  const tools = [...ownTools, ...ordinaryTools, ...workEvidenceTools, ...inspectionTools, ...overview, ...continuity, ...crewTools(env), ...connectionDelegationTools(env),
+  const reports = env.CAPY_REPORTS_ENABLED === 'true' ? [workReport] : [];
+  const tools = [...ownTools, ...ordinaryTools, ...workEvidenceTools, ...inspectionTools, ...overview, ...reports, ...continuity, ...crewTools(env), ...connectionDelegationTools(env),
     ...(client === 'chatgpt' ? chatRoutingTools(env) : []), ...planning, ...usageTools(env),
     ...(!restrictedIdentity(env) ? workspaceAgentTools(env) : []), ...profileTools(env),
     ...ownershipTools(env, (e, g, reference) => resolveWorkResource(e, reference)), ...workFeedbackTools(env)];

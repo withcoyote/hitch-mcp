@@ -34,7 +34,7 @@ async function windowFor(env, { since, projectId }, grant) {
       overlapMinutes: basis === 'last_complete_check' ? OVERLAP / 60000 : 0 } };
 }
 
-async function batches(rows, fn) {
+export async function batches(rows, fn) {
   const results = [];
   for (let i = 0; i < rows.length; i += 3) results.push(...await Promise.all(rows.slice(i, i + 3).map(fn)));
   return results;
@@ -57,6 +57,7 @@ async function projectThreads(project, read, deadline) {
     for (const row of result.items) {
       const { id, projectId, status, needsYou, owed, archived, ask, captain } = row;
       rows.push({ id, projectId, status, needsYou, owed, archived, title: label(row.title),
+        issueKey: valid(row.linearIssue?.key) ? row.linearIssue.key : null,
         createdAt: observedTime(row.createdAt), lastActivityAt: observedTime(row.lastActivityAt),
         captain: captain ? { jamId: captain.jamId } : null,
         ask: ask ? { kind: ask.kind, requestKind: ask.requestKind,
@@ -74,12 +75,12 @@ async function projectThreads(project, read, deadline) {
 
 // Capy also has direct threads with no Captain. Read each visible project and
 // use the Captain counts as an independent check on the roster.
-async function directory(env, projectId, read, deadline) {
+export async function directory(projectId, read, deadline, filter) {
   const [list, page] = await Promise.all([read('/projects'), read('/captains', { limit: 50 })]);
   if (!Array.isArray(list?.items) || list.items.some(p => !valid(p?.id)) || !unique(list.items) ||
       !Array.isArray(page?.items) || page.items.some(c => !valid(c?.id) || (c.projectId !== null && !valid(c.projectId))) || !unique(page.items))
     fixed('unverifiable_answer');
-  const allowed = (rows, id) => filterProjectRows(env, rows, id).filter(row => !projectId || projectId === id(row));
+  const allowed = (rows, id) => filter(rows, id).filter(row => !projectId || projectId === id(row));
   const all = allowed(list.items, p => p.id);
   if (projectId && !all.length) fixed('project_not_permitted');
   const projects = all.slice(0, 24), captains = allowed(page.items, c => c.projectId);
@@ -229,7 +230,7 @@ async function evidence(env, review, rows, read, access, window) {
 }
 
 async function readActivity(env, args, read, access, window) {
-  const data = await directory(env, args.projectId, read, access.deadline);
+  const data = await directory(args.projectId, read, access.deadline, (rows, id) => filterProjectRows(env, rows, id));
   const activity = collect(data, window);
   const sample = args.includeEvidence
     ? await evidence(env, activity.review, data.threads.filter(row => !data.parents.has(row.id)), read,

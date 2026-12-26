@@ -16,6 +16,7 @@ test('compiled Worker handles OAuth, ChatGPT JSON, Claude SSE and an idle schedu
   const request = (path, init) => worker.fetch(new Request(ORIGIN + path, init), env, ctx);
   const health = await request('/health');
   assert.equal(health.status, 200);
+  assert.equal((await request('/demo')).status, 404);
   assert.deepEqual(await health.json(), { service: 'capy-wake-bridge', status: 'ok', problems: [] });
   const denied = await request('/mcp', rpcRequest(null, 'tools/list'));
   assert.equal(denied.status, 401);
@@ -62,14 +63,18 @@ test('compiled Worker handles OAuth, ChatGPT JSON, Claude SSE and an idle schedu
     const { structuredContent: status } = await rpc(access, 'tools/call', { name: 'bridge_status', arguments: {} });
     assert.equal(status.target, env.TARGET);
     assert.equal(status.active_subscriptions, 0);
+    assert.equal(status.reports, undefined);
     assert.ok(Number.isFinite(Date.parse(status.last_tick)));
   }
   await t.test('both compiled MCP transports serve the opt-in read tools without adding a write', async t => {
     const added = ['bridge_attention_inbox', 'bridge_recent_messages', 'bridge_thread_progress', 'bridge_work_preflight',
-      'capy_docks_list', 'bridge_workload_estimate'];
+      'capy_docks_list', 'bridge_workload_estimate', 'bridge_work_report'];
     assert.ok(added.every(tool => !tools.includes(tool)));
     Object.assign(env, { CAPY_WORK_OVERVIEW_ENABLED: 'true', CAPY_DOCK_READS_ENABLED: 'true', RESOURCE_PLANNING_ENABLED: 'true',
-      CAPY_CATCH_UP_ENABLED: 'true' });
+      CAPY_CATCH_UP_ENABLED: 'true', CAPY_REPORTS_ENABLED: 'true' });
+    const demo = await request('/demo');
+    assert.equal(demo.status, 200);
+    assert.match(await demo.text(), /Sample data/);
     const projectId = 'project_example', threadId = 'jam_test', after = 'page_00000000001';
     const message = { id: 'reply', source: 'assistant', text: 'Recorded', createdAt: new Date().toISOString() };
     const captain = { id: 'cap1', projectId, status: 'idle', needsYou: false, owed: true,
@@ -107,6 +112,7 @@ test('compiled Worker handles OAuth, ChatGPT JSON, Claude SSE and an idle schedu
       for (const name of added) assert.equal(list.find(t => t.name === name)?.annotations.readOnlyHint, true, name);
       assert.equal(list.find(t => t.name === 'capy_thread_create').inputSchema.properties.dock, undefined);
       const call = async (name, args = {}) => (await rpc(access, 'tools/call', { name, arguments: args })).structuredContent;
+      assert.deepEqual((await call('bridge_status')).reports, { tool:'bridge_work_report', version:pkg.version });
       assert.equal((await call('bridge_attention_inbox')).items[0].id, 'cap1');
       const first = await call('bridge_recent_messages', { threadId, projectId });
       assert.equal(first.pagesRead, 2);
@@ -135,6 +141,11 @@ test('compiled Worker handles OAuth, ChatGPT JSON, Claude SSE and an idle schedu
       assert.equal(report.catchUp.checkpoint,'saved');
       assert.equal(report.catchUp.evidence.replies[0].messageId,'reply');
       assert.equal(report.items[0].id,'cap1');
+      const counts = paths.length;
+      const review = await call('bridge_work_report', { projectId, threadId });
+      assert.equal(review.coverage.sampled, 1);
+      assert.equal(review.weekly.actions[0].kind, 'answer_request');
+      assert.equal(paths.slice(counts).filter(path => path.endsWith('/messages')).length,2);
       captain.owed=false;
       captain.status='waiting';
       const updated=await check();
@@ -143,7 +154,7 @@ test('compiled Worker handles OAuth, ChatGPT JSON, Claude SSE and an idle schedu
       captain.owed=true;
       captain.status='idle';
     }
-    assert.equal(paths.filter(path => path.endsWith('/messages')).length, 14);
+    assert.equal(paths.filter(path => path.endsWith('/messages')).length, 18);
     assert.equal(paths.filter(path => path.endsWith('/stream')).length, 4);
   });
 

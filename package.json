@@ -1,12 +1,14 @@
 {
   "name": "coyote-bridge-capy",
-  "version": "0.2.0-rc.1",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22.13.0"
   },
   "scripts": {
+    "report": "node bin/hitch.mjs report",
+    "pack:report": "node tools/pack-report.mjs",
     "contract": "node tools/contract/generate.mjs",
     "manifest": "node tools/manifest.mjs --write",
     "verify": "node tools/verify.mjs",

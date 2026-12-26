@@ -9,6 +9,8 @@ import { ownerRecovery } from './ownership-recovery.mjs';
 import { ownerLogs } from './owner-logs.mjs';
 import { FONTS } from './fonts.mjs';
 import { ICON_FILES } from './icons.mjs';
+import { demoReport } from './report-demo.mjs';
+import { reportHtml, reportPolicy } from './report-view.mjs';
 
 // Answers that are not a handler's own say so with no-store, like the handlers' answers do.
 const plain = (body, status) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
@@ -29,6 +31,12 @@ async function checkHealth(env) {
 }
 
 const routes = {
+  'GET /demo': (_request, env) => env.CAPY_REPORTS_ENABLED === 'true'
+    ? new Response(reportHtml(demoReport()), { headers: {
+      'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=300',
+      'Content-Security-Policy': reportPolicy + "; frame-ancestors 'none'", 'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex' } })
+    : plain({ error: 'not_found' }, 404),
   // 200 while the bridge is doing its job and 503 with the reasons while it is not, so one outside check sees both
   // a bridge that has stopped answering and one that answers but is not working.
   'GET /health': async (request, env) => {
