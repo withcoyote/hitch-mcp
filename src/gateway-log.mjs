@@ -81,7 +81,11 @@ export async function pruneLog(env, now) {
   try {
     await env.DB.batch([
       env.DB.prepare('DELETE FROM gateway_log WHERE at <= ?').bind(now - LOG_RETAIN_MS),
-      env.DB.prepare('DELETE FROM gateway_log WHERE id <= (SELECT id FROM gateway_log ORDER BY id DESC LIMIT 1 OFFSET ?)').bind(LOG_MAX_ROWS),
+      // Two indexed endpoints bound the row count. Only walk the newest rows if overflow
+      // is possible. Gaps from expiry still need the exact cutoff, never max(id) - limit.
+      env.DB.prepare(`DELETE FROM gateway_log WHERE id <= CASE
+        WHEN (SELECT max(id) FROM gateway_log) - (SELECT min(id) FROM gateway_log) >= ?
+        THEN (SELECT id FROM gateway_log ORDER BY id DESC LIMIT 1 OFFSET ?) END`).bind(LOG_MAX_ROWS, LOG_MAX_ROWS),
     ]);
   } catch { /* not migrated yet */ }
 }

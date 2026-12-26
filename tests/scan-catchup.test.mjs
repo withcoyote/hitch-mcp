@@ -267,3 +267,31 @@ test('an issue backlog cannot starve recent thread mentions', async t => {
   for (let minute = 2; minute <= 12; minute++) await w.run(minute);
   assert.deepEqual((await w.health(w.clock.now)).problems, ['scan_stalled']);
 });
+
+test('replaying an unchanged page advances fairness without another receipt lookup or watch checkpoint', async t => {
+  const w = await world(t, { watchCount: 1, history: 0, delay: 0 });
+  t.mock.method(console, 'log', () => {});
+  const { DB } = w.env;
+  const prepare = t.mock.method(DB, 'prepare');
+  const reads = () => prepare.mock.calls.filter(c => /SELECT message_id FROM bridge_posts/.test(c.arguments[0])).length;
+  DB.raw.exec(`CREATE TEMP TABLE checkpoints(n INTEGER);
+    CREATE TEMP TRIGGER watch_checkpoints AFTER UPDATE OF cursor, seen, baselined ON watches
+    BEGIN INSERT INTO checkpoints VALUES (1); END`);
+  const writes = () => DB.raw.prepare('SELECT count(*) AS n FROM checkpoints').get().n;
+  await w.run(1);
+  assert.deepEqual([reads(), writes(), w.mentions().length], [1, 1, 2]);
+  await w.run(2);
+  assert.equal(w.readWatches()[0].checked_at, w.base + 2 * MINUTE);
+  assert.deepEqual([reads(), writes(), w.mentions().length], [1, 1, 2]);
+  DB.raw.exec("UPDATE watches SET problem = 'capy_forbidden'");
+  await w.run(3);
+  assert.equal(w.readWatches()[0].problem, null, 'a successful read still clears an earlier problem');
+  const self = w.say('jam_watch1', w.base + 3 * MINUTE, TAG + ' from the bridge');
+  DB.raw.prepare('INSERT INTO bridge_posts(thread, message_id, identity_id, created_at) VALUES (?, ?, ?, ?)')
+    .run('jam_watch1', self.id, 'legacy', w.base + 3 * MINUTE);
+  const next = w.say('jam_watch1', w.base + 3 * MINUTE + 1, TAG + ' new');
+  await w.run(4);
+  await w.run(5);
+  assert.deepEqual([reads(), writes()], [2, 3]);
+  assert.deepEqual(w.mentions().map(m => m.messageId), [...w.expected, next.id]);
+});

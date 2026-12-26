@@ -127,6 +127,7 @@ export async function removeWatch(env, threadId) {
 async function check(env, watch, subs, now, held) {
   const identity = identityId(env);
   const seen = JSON.parse(watch.seen);
+  let savedSeen = watch.seen, seenChanged = false;
   let cursor = watch.cursor, baselined = watch.baselined, more = true, stop = null;
   let pages = 0, woke = 0;
   // Marked read before reading, so a thread whose read never finishes does not stay first in line.
@@ -134,21 +135,28 @@ async function check(env, watch, subs, now, held) {
   const read = async (after, deadline) => {
     const body = await capy(env, '/threads/' + watch.thread + '/messages', { limit: PAGE, after }, deadline);
     const tagged = body.items.filter(m => ID.test(m.id ?? '') && ['user', 'assistant'].includes(m.source) && tags(m, env));
-    const posted = await bridgePosts(env, tagged.map(m => m.id));
-    const found = [];
+    // Remember every tag in order, but only check bridge receipts for possible new wakes.
+    const candidates = [];
     for (const m of tagged) {
       const root = ID.test(m.editOf ?? '') ? m.editOf : m.id, when = Date.parse(m.createdAt);
-      if (!seen[root] && when > watch.added_at && !posted.has(m.id) && !isBridgeAuthored(env, m)) {
-        found.push({ messageId: m.id, rootId: root, occurredAt: new Date(when).toISOString(), match: 'text_tag', source: m.source });
-      }
+      if (!seen[root] && when > watch.added_at && !isBridgeAuthored(env, m)) candidates.push({ m, root, when });
       delete seen[root];
       seen[root] = 1;
+      seenChanged = true;
+    }
+    const posted = await bridgePosts(env, candidates.map(({ m }) => m.id));
+    const found = [];
+    for (const { m, root, when } of candidates) {
+      if (!posted.has(m.id)) found.push({ messageId: m.id, rootId: root, occurredAt: new Date(when).toISOString(), match: 'text_tag', source: m.source });
     }
     return { next: body.cursor ?? null, found };
   };
   const commit = async (nextCursor, nextBaselined, found) => {
+    // checked_at was already written before the read. An unchanged page has nothing else to save.
+    const nextSeen = seenChanged ? JSON.stringify(Object.fromEntries(Object.entries(seen).slice(-REMEMBER))) : savedSeen;
+    if (!found.length && !watch.problem && nextCursor === cursor && Boolean(nextBaselined) === Boolean(baselined) && nextSeen === savedSeen) return 0;
     const statements = [env.DB.prepare('UPDATE watches SET cursor = ?, seen = ?, baselined = ?, checked_at = ?, problem = NULL WHERE identity_id = ? AND enrollment = ? AND ' + HELD)
-      .bind(nextCursor, JSON.stringify(Object.fromEntries(Object.entries(seen).slice(-REMEMBER))), Number(nextBaselined), now, identity, watch.enrollment, held.lease, identity)];
+      .bind(nextCursor, nextSeen, Number(nextBaselined), now, identity, watch.enrollment, held.lease, identity)];
     let events = 0;
     for (; events * MENTIONS < found.length; events++) {
       const group = found.slice(events * MENTIONS, (events + 1) * MENTIONS);
@@ -158,6 +166,7 @@ async function check(env, watch, subs, now, held) {
       statements.push(...queue(env, event, watch.thread, subs, now, held.lease, watch.enrollment));
     }
     const [recorded] = await env.DB.batch(statements);
+    if (recorded.meta.changes) { savedSeen = nextSeen; seenChanged = false; }
     return recorded.meta.changes ? events : 0;
   };
   try {
