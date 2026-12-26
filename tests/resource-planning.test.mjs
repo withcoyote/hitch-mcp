@@ -29,3 +29,17 @@ test('the optional planner performs no network or database work', async () => {
   assert.equal(tool.annotations.readOnlyHint, true);
   assert.equal(tool.annotations.openWorldHint, false);
 });
+
+test('splitting a workload into waves lowers peak allocation without discounting machine minutes', () => {
+  const plan = count => estimateWorkload({
+    machine_size: 'medium', machine_count: count, awake_minutes_per_machine: 30,
+  }).structuredContent;
+  const all = plan(6), half = plan(3);
+  assert.equal(all.capacity.ram_gb_if_all_awake, 48);
+  assert.equal(half.capacity.ram_gb_if_all_awake, 24);
+  assert.equal(all.estimate.total_machine_minutes, 384);
+  assert.equal(half.estimate.total_machine_minutes * 2, all.estimate.total_machine_minutes);
+  assert.equal(all.admission.reserved, false);
+  assert.equal(all.admission.authorized, false);
+  assert.equal(all.allowance.remaining_included_machine_minutes, null);
+});
