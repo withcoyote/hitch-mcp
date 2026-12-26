@@ -136,7 +136,7 @@ function weekly(r,projectName) {
     <td>${amount(previous[k],format)}</td><td>${amount(change[k],n => delta(n,format))}</td></tr>`;
   const week = r.window.days === 7;
   const quiet = actions.length && !actions.some(a => a.kind === 'answer_request' || a.kind === 'inspect_failure');
-  return `<div class="overview"><div>${heading('To review',quiet ? 'No requests or failures found' : '')}
+  return `<div class="overview"><div>${heading('To review',quiet ? 'No requests or failed threads' : '')}
     ${first ? `<ul class="actions">${first}</ul>` : noteLine('No actions surfaced in this sample.')}${more(omittedActions,'action')}</div>
     <div>${heading('What changed')}<table class="compare" aria-label="Comparison with the previous period">
     <thead><tr><th scope="col">Metric</th><th scope="col">${week ? 'This week' : 'Current'}</th><th scope="col">Previous</th><th scope="col">Change</th></tr></thead>
