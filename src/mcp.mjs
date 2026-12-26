@@ -11,6 +11,10 @@ import { capyOperation, capyTools, failure, offered } from './capytools.mjs';
 import { addWatch, removeWatch, watches } from './threads.mjs';
 import { crewTools } from './crew.mjs';
 import { crewStatus } from './crew-status.mjs';
+import { threadProgress } from './thread-progress.mjs';
+import { recentMessages } from './thread-reads.mjs';
+import { attentionInbox } from './attention.mjs';
+import { workPreflight } from './work-preflight.mjs';
 import { inspectionTools } from './connection-inspection.mjs';
 import { workEvidenceTools } from './work-evidence.mjs';
 import { workerReadiness } from './worker-readiness.mjs';
@@ -83,8 +87,11 @@ function server(env, grant, client, ctx, diagnostic, origin) {
   const continuity = continuityTools(env, ordinaryTools);
   // Watching a thread only matters to a client that can subscribe to wakes, so only that client may change the list.
   const ownTools = bridgeTools.filter(tool => client === 'chatgpt' || !WATCH_CHANGES.has(tool.name));
-  const tools = [...ownTools, ...ordinaryTools, ...workEvidenceTools, ...inspectionTools, ...continuity, ...crewTools(env), ...connectionDelegationTools(env),
-    ...(client === 'chatgpt' ? chatRoutingTools(env) : []), ...resourcePlanningTools(env), ...usageTools(env),
+  const planning = resourcePlanningTools(env);
+  const overview = env.CAPY_WORK_OVERVIEW_ENABLED === 'true'
+    ? [attentionInbox, recentMessages, threadProgress, workPreflight(env, planning[0])] : [];
+  const tools = [...ownTools, ...ordinaryTools, ...workEvidenceTools, ...inspectionTools, ...overview, ...continuity, ...crewTools(env), ...connectionDelegationTools(env),
+    ...(client === 'chatgpt' ? chatRoutingTools(env) : []), ...planning, ...usageTools(env),
     ...(!restrictedIdentity(env) ? workspaceAgentTools(env) : []), ...profileTools(env),
     ...ownershipTools(env, (e, g, reference) => resolveWorkResource(e, reference)), ...workFeedbackTools(env)];
   const mcp = new Server({ name: 'capy-wake-bridge', version: pkg.version, icons: serverIcons(origin) },
@@ -92,7 +99,7 @@ function server(env, grant, client, ctx, diagnostic, origin) {
       ...(continuity.length ? { instructions: continuityInstructions(continuity) } : {}) });
   mcp.setRequestHandler('tools/list', () => ({ tools: tools.map(({ run, ...tool }) => tool) }));
   // Only a tool on the list can be called, and only with input that fits its schema.
-  mcp.setRequestHandler('tools/call', async request => {
+  mcp.setRequestHandler('tools/call', async (request, { mcpReq }) => {
     const tool = tools.find(t => t.name === request.params?.name), args = request.params?.arguments ?? {};
     if (!tool) throw refused(-32602, 'Unknown tool', 'unknown_tool');
     // A stream can open before the tool completes. Once dispatched it logs its own outcome.
@@ -100,6 +107,13 @@ function server(env, grant, client, ctx, diagnostic, origin) {
     // Conversation metadata is a correlation hint inside this authenticated grant, never permission.
     // Keep it out of tool arguments, logs, ordinary Capy requests, and returned credentials.
     const context = { client, metadata: request.params?._meta };
+    if (tool === threadProgress) {
+      const progressToken = context.metadata?.progressToken;
+      context.signal = mcpReq.signal;
+      if (typeof progressToken === 'string' || Number.isSafeInteger(progressToken)) {
+        context.progress = (progress, message) => mcpReq.notify({ method: 'notifications/progress', params: { progressToken, progress, message } });
+      }
+    }
     // A failure nobody planned for is answered in fixed words, never the error's own, and is not tried again.
     let result, thrown = null;
     try { result = validator.getValidator(tool.inputSchema)(args).valid ? await tool.run(env, args, grant, context) : failure('invalid_arguments'); }

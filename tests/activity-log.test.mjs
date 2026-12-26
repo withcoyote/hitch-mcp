@@ -134,3 +134,16 @@ test('activity rows share the fourteen-day and 20,000-row retention, pruned by s
   assert.equal(count(env), 20_000, 'retention still applies to existing activity rows while optional logging is off');
   assert.equal(oldCount(), 0);
 });
+
+test('retention counts actual rows when expired entries leave gaps in log IDs', async () => {
+  const env = environment(), now = Date.now();
+  const insert = env.DB.raw.prepare("INSERT INTO gateway_log (id, at, kind, status) VALUES (?, ?, 'scan', 'ok')");
+  for (let n = 1; n <= 20_001; n++) insert.run(n * 2, n === 2 ? now - 15 * DAY : now);
+  await pruneLog(env, now);
+  assert.equal(count(env), 20_000);
+  assert.equal(env.DB.raw.prepare('SELECT min(id) AS n FROM gateway_log').get().n, 2);
+  insert.run(90_000, now);
+  await pruneLog(env, now);
+  assert.equal(count(env), 20_000);
+  assert.equal(env.DB.raw.prepare('SELECT min(id) AS n FROM gateway_log').get().n, 6);
+});

@@ -1,5 +1,16 @@
 # Changelog
 
+## Under review
+
+- Find requests, replies owed and failures across a permitted Captain page. Check flagged crews first.
+- Read the latest reply or a recent transcript window. Follow a single run with bounded progress and resume from the last committed event.
+- Check model payer, machine minutes, concurrent RAM and any reported allowance before a handoff. Hyper and Big Guy are included in the planner.
+- Look up organization Docks without enabling placement. Check a specific Dock or pool for an intended source.
+- Read optional Flex and schedule timing flags, and distinguish missing permissions, paid features and mirrored crew refusals. The Capy API input is pinned to 26 December.
+- Skip unchanged watch writes and avoid scanning the activity log when it is below its row limit.
+
+The [new read settings](INSTALL.md#optional-read-tools) default to off. No new write or background subscription is enabled.
+
 ## 0.2.0-rc.1 · Unreleased local candidate
 
 Four new read-only tools help answer everyday questions before starting or retrying work:

@@ -64,6 +64,62 @@ test('compiled Worker handles OAuth, ChatGPT JSON, Claude SSE and an idle schedu
     assert.equal(status.active_subscriptions, 0);
     assert.ok(Number.isFinite(Date.parse(status.last_tick)));
   }
+  await t.test('both compiled MCP transports serve the opt-in read tools without adding a write', async t => {
+    const added = ['bridge_attention_inbox', 'bridge_recent_messages', 'bridge_thread_progress', 'bridge_work_preflight',
+      'capy_docks_list', 'bridge_workload_estimate'];
+    assert.ok(added.every(tool => !tools.includes(tool)));
+    Object.assign(env, { CAPY_WORK_OVERVIEW_ENABLED: 'true', CAPY_DOCK_READS_ENABLED: 'true', RESOURCE_PLANNING_ENABLED: 'true' });
+    const projectId = 'project_example', threadId = 'jam_test', after = 'page_00000000001';
+    const message = { id: 'reply', source: 'assistant', text: 'Recorded' };
+    const paths = [];
+    t.mock.method(globalThis, 'fetch', async (address, init) => {
+      const url = new URL(address);
+      assert.equal(url.origin, 'https://api.capy.ai');
+      assert.equal(init.method ?? 'GET', 'GET');
+      assert.equal(init.redirect, 'manual');
+      paths.push(url.pathname);
+      switch (url.pathname.slice('/api/v1'.length)) {
+        case '/captains': return Response.json({ items: [{ id: 'cap1', projectId, status: 'idle',
+          needsYou: false, owed: true, crewNeedsYou: 0 }], cursor: null });
+        case '/threads/jam_test': return Response.json({ id: threadId, projectId });
+        case '/threads/jam_test/messages': return Response.json(url.searchParams.get('after') === after
+          ? { items: [message], cursor: null, beforeCursor: after } : { items: [], cursor: after, beforeCursor: null });
+        case '/threads/jam_test/stream': return new Response(
+          'event: status\ndata: {"threadId":"jam_test","status":"idle"}\n\n' +
+          'id: page_00000000002\nevent: transcript\ndata: ' + JSON.stringify(message) + '\n\nevent: done\ndata: {}\n\n',
+          { headers: { 'content-type': 'text/event-stream' } });
+        case '/projects/project_example': return Response.json({ id: projectId });
+        case '/models': return Response.json({ items: [{ id: 'model_a', name: 'Example', route: 'member_seat',
+          reasoningModes: [], fast: false, pro: false, ultrafast: false, flex: false }] });
+        case '/docks': return Response.json({ docks: [] });
+        default: assert.fail('unexpected request');
+      }
+    });
+    for (const access of [chat, claude]) {
+      const { tools: list } = await rpc(access, 'tools/list');
+      for (const name of added) assert.equal(list.find(t => t.name === name)?.annotations.readOnlyHint, true, name);
+      assert.equal(list.find(t => t.name === 'capy_thread_create').inputSchema.properties.dock, undefined);
+      const call = async (name, args = {}) => (await rpc(access, 'tools/call', { name, arguments: args })).structuredContent;
+      assert.equal((await call('bridge_attention_inbox')).items[0].id, 'cap1');
+      const first = await call('bridge_recent_messages', { threadId, projectId });
+      assert.equal(first.pagesRead, 2);
+      const again = await call('bridge_recent_messages', { threadId, projectId });
+      assert.equal(again.pagesRead, 1);
+      assert.deepEqual(again.items, first.items);
+      const progress = await call('bridge_thread_progress', { threadId, after: again.lastPageAfter });
+      assert.equal(progress.state, 'done');
+      assert.equal(progress.latestReply.text, 'Recorded');
+      const preflight = await call('bridge_work_preflight', { projectId, modelId: 'model_a',
+        workload: { machine_size: 'bigguy', machine_count: 1, awake_minutes_per_machine: 60 } });
+      assert.equal(preflight.cloud.machineMinutes, 1984);
+      assert.equal(preflight.paidBy, 'connected_subscription');
+      assert.equal(preflight.spendingAuthorized, false);
+      assert.deepEqual(await call('capy_docks_list'), { docks: [] });
+    }
+    assert.equal(paths.filter(path => path.endsWith('/messages')).length, 6);
+    assert.equal(paths.filter(path => path.endsWith('/stream')).length, 2);
+  });
+
   // build.mjs leaves Zod's other languages out. If a Zod or SDK update brings them back by another import, or that
   // stops working, the bundle grows by about a quarter and an Indonesian message is in it again.
   const malformed = await readRpc(await request('/mcp', rpcRequest(chat, 'tools/call', { name: 5 })));

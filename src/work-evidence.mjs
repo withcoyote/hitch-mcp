@@ -2,20 +2,17 @@
 // Resource IDs come from the caller or an authorized run, never from free-form text.
 import { CapyError } from './capy.mjs';
 import { identityId, projectAllowed } from './identities.mjs';
-import { fixed, observationHints as annotations, observe } from './read-observation.mjs';
+import { eventId as EVENT, fixed, observationHints as annotations, observe, observedTime as date,
+  resourceId as ID, scheduleEvidence, threadStates } from './read-observation.mjs';
 
-const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,190}$/, EVENT = /^[A-Za-z0-9_-]{13,26}$/;
 const valid = (value, pattern = ID) => typeof value === 'string' && pattern.test(value);
 const field = re => ({ type: 'string', pattern: re.source });
 const schema = (properties, required) => ({ type: 'object', properties, required, additionalProperties: false });
 const simple = (args, keys) => args !== null && typeof args === 'object' && !Array.isArray(args) &&
   Object.keys(args).length === keys.length && keys.every(k => Object.hasOwn(args, k));
 const RUN = new Set(['queued','running','completed','failed','skipped','cancelled']);
-const THREAD = new Set(['working','waiting','idle','failed','archived']);
 const CAP = 20;
 const okProject = (env, row, id) => row?.id === id && projectAllowed(env, row.projectId);
-const date = value => typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value)
-  && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
 
 async function runEvidence(env, args, read) {
   if (!simple(args, ['automationId', 'runId']) || !valid(args.automationId) || !valid(args.runId)) fixed('invalid_arguments');
@@ -26,11 +23,19 @@ async function runEvidence(env, args, read) {
   if (!Array.isArray(page?.items) || page.items.length > CAP) fixed('evidence_unavailable');
   const hits = page.items.filter(row => row?.id === runId);
   const out = { automationId, runId, run: null, thread: null, threadEvidence: 'not_observed', taskOutcome: 'not_verified' };
+  const timing = env.CAPY_WORK_OVERVIEW_ENABLED === 'true';
+  if (timing) out.currentSchedule = scheduleEvidence(automation);
   if (!hits.length) return { ...out, runEvidence: 'not_seen_in_recent_runs' };
   if (hits.length !== 1 || hits[0].automationId !== automationId || !RUN.has(hits[0].status)) fixed('evidence_unavailable');
   const row = hits[0];
   out.runEvidence = 'run_record_observed';
   out.run = { status: row.status, startedAt: date(row.startedAt), completedAt: date(row.completedAt) };
+  if (timing) {
+    out.run.createdAt = date(row.createdAt);
+    const gap = Date.parse(out.run.startedAt) - Date.parse(out.run.createdAt);
+    out.run.createdToStartMs = gap >= 0 ? gap : null;
+    out.run.failureReported = typeof row.failure === 'string' ? Boolean(row.failure.trim()) : row.failure === null ? false : null;
+  }
   if (row.jamId === null) return { ...out, threadEvidence: 'no_link_reported' };
   if (!valid(row.jamId)) return { ...out, threadEvidence: 'unverified' };
   let thread;
@@ -40,7 +45,7 @@ async function runEvidence(env, args, read) {
     return { ...out, threadEvidence: 'unverified' };
   }
   // A link in a run cannot expand the automation's audience or authenticate a different thread.
-  if (!okProject(env, thread, row.jamId) || thread.projectId !== automation.projectId || !THREAD.has(thread.status)) {
+  if (!okProject(env, thread, row.jamId) || thread.projectId !== automation.projectId || !threadStates.has(thread.status)) {
     return { ...out, threadEvidence: 'unverified' };
   }
   return { ...out, threadEvidence: 'same_project_thread_observed',

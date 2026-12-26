@@ -10,23 +10,26 @@ export class CapyError extends Error {
 
 const REASONS = { 401: 'capy_unauthorized', 403: 'capy_forbidden', 404: 'capy_not_found', 429: 'capy_rate_limited' };
 
+export async function capyResponse(env, path, query, signal, accept) {
+  const url = new URL(BASE + path);
+  for (const [key, value] of Object.entries(query)) if (value != null) url.searchParams.set(key, value);
+  const response = await fetch(url, { headers: { Authorization: 'Bearer ' + env.CAPY_API_KEY, Accept: accept }, redirect: 'manual', signal });
+  if (response.status === 200) return response;
+  await response.body?.cancel();
+  throw new CapyError(REASONS[response.status] ?? (response.status >= 500 ? 'capy_unavailable' : 'capy_refused'),
+    response.status, Number(response.headers.get('Retry-After')) || null);
+}
+
 // deadline is when the scan this call belongs to must stop: no call starts after it or runs past it.
 export async function capy(env, path, query = {}, deadline = Infinity) {
   const left = deadline - Date.now();
   if (left <= 0) throw new CapyError('scan_out_of_time');
-  const url = new URL(BASE + path);
-  for (const [key, value] of Object.entries(query)) if (value != null) url.searchParams.set(key, value);
   const signal = AbortSignal.timeout(Math.min(TIMEOUT_MS, left));
   const timeout = () => new CapyError((signal.aborted ? left <= TIMEOUT_MS : Date.now() >= deadline) ? 'scan_out_of_time' : 'capy_unreachable');
-  let response, text;
+  let text;
   try {
-    response = await fetch(url, { headers: { Authorization: 'Bearer ' + env.CAPY_API_KEY, Accept: 'application/json' }, redirect: 'manual', signal });
-  } catch { throw timeout(); }
-  if (response.status !== 200) {
-    await response.body?.cancel();
-    throw new CapyError(REASONS[response.status] ?? (response.status >= 500 ? 'capy_unavailable' : 'capy_refused'), response.status, Number(response.headers.get('Retry-After')) || null);
-  }
-  try { text = await boundedText(response, MAX_BYTES); }
-  catch { throw timeout(); }
+    const response = await capyResponse(env, path, query, signal, 'application/json');
+    text = await boundedText(response, MAX_BYTES);
+  } catch (error) { throw error instanceof CapyError ? error : timeout(); }
   try { return JSON.parse(text ?? ''); } catch { throw new CapyError(text === null ? 'capy_response_too_large' : 'capy_response_unreadable'); }
 }

@@ -60,9 +60,9 @@ The Worker builds its Capy tools from Capy's published API description. The desc
 To rebuild offline later, save the verified download in an existing private folder outside the checkout:
 
 ```sh
-npm run contract -- --fetch --save-openapi /private/build-inputs/capy-2026-12-19.json
+npm run contract -- --fetch --save-openapi /private/build-inputs/capy-2026-12-26.json
 # Later, verify and build this same Git revision:
-npm run verify -- --openapi /private/build-inputs/capy-2026-12-19.json
+npm run verify -- --openapi /private/build-inputs/capy-2026-12-26.json
 ```
 
 Use your own path. Saving makes no extra network request, and a build from the copy does not contact Capy. The copy is written only after both fingerprints pass. It gets owner-only permissions where the system supports them and never overwrites an existing file. The destination must be outside this checkout, also when a parent folder is a symbolic link, and its folder must already exist. Back the copy up with the Git revision and lockfile. Do not commit or publish it. It keeps your own ability to rebuild; it does not give later installers a permanent public source.
@@ -224,6 +224,8 @@ All are off or empty unless set.
 | `OAUTH_CLIENTS` | Which built-in clients may sign in: `chatgpt`, `claude` or both, comma-separated. Unset or blank means ChatGPT only. An unknown name switches sign-in off for everyone. See [Claude and other MCP clients](#claude-and-other-mcp-clients). |
 | `OAUTH_REDIRECT_URIS` | Extra sign-in redirect addresses you admit for another MCP client. Default none. |
 | `CAPY_OPTIONAL_WRITES` | Comma-separated names of newer Capy write tools to offer: `capy_automation_update`, `capy_automation_run_cancel`, `capy_captain_crew_add`, `capy_captain_crew_remove`, `capy_review_update_finding_statuses`. Default none. A name that is not one of the five switches all five off. |
+| `CAPY_WORK_OVERVIEW_ENABLED` | `"true"` adds four read tools for pending requests, recent messages, a single run and preflight. Also shows reported Flex support and schedule timing. See [read settings](#optional-read-tools). |
+| `CAPY_DOCK_READS_ENABLED` | `"true"` adds organization Dock discovery for unrestricted profiles. It grants no placement control. |
 | `CAPY_EXECUTION_TARGETS_ENABLED` | The string `"true"` lets approved clients [choose where work runs](#choosing-where-work-runs). |
 | `CAPY_THREAD_CHOICE_ENABLED` | Lets `capy_thread_create` [choose a model and machine size](#choosing-a-model-and-machine-size). `"true"` for every profile, or a JSON array of profile ids. |
 | `CAPY_USAGE_ENABLED` | `"true"` adds the read-only usage tools `capy_usage_overview` and `capy_usage_series`. They appear only when `CAPY_USAGE_SCOPE_JSON` is also valid. |
@@ -350,11 +352,21 @@ Any program on the same computer can claim a loopback address, so approve a pair
 
 **Ending a connection.** Open `/approve` and use **Revoke…** next to the connection. See [Connections](docs/operations.md#connections-approve).
 
+## Optional read tools
+
+Leave the settings unset to keep the existing catalog. Each setting accepts the lowercase string `"true"`. Refresh the client’s tool list after an approved deployment. No new credentials or database changes are required for these reads.
+
+- `CAPY_WORK_OVERVIEW_ENABLED` adds `bridge_attention_inbox`, `bridge_recent_messages`, `bridge_thread_progress` and `bridge_work_preflight` to both clients. A progress request opens one short Capy stream. It does not subscribe to events or turn on notifications.
+- `RESOURCE_PLANNING_ENABLED` adds the cloud workload input to preflight and enables the standalone planner. Preflight can only read included minutes when this same connection already has `capy_usage_balance`. Leave usage and fleet scope unchanged if the profile should not see them.
+- `CAPY_DOCK_READS_ENABLED` makes `capy_docks_list` available by itself. It also adds the Dock input to preflight when both tools are enabled. A profile limited to named projects gets neither Dock lookup. A Dock and a cloud plan are separate alternatives. Compare them with separate calls.
+
+See the [guide](docs/guide.md#optional-read-tools) for examples and [operations](docs/operations.md#read-limits) for budgets and partial results.
+
 ## Choosing where work runs
 
 By default Capy chooses where a new thread runs. To let approved clients choose, set `"CAPY_EXECUTION_TARGETS_ENABLED": "true"`, deploy again and refresh the client's tool list.
 
-On a connection that is not limited to specific projects, `capy_docks_list` then shows organization docks, their availability and any pools. Without the setting the tool is not offered and cannot be called. It cannot discover paired devices. Project-limited connections cannot list docks or choose a target, even if a permitted read includes a dock id. Capy's own access checks still apply.
+An unrestricted connection can list organization docks, their availability and pools with either machine selection or Dock reads enabled. With both settings off, `capy_docks_list` is unavailable. It cannot discover paired devices. Project-limited connections cannot list docks or choose a target, even if a permitted read includes a dock id. Capy's own access checks still apply.
 
 For a new thread, add **one** of these fields to `capy_thread_create`, or leave both out to let Capy choose.
 

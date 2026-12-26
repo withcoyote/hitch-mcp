@@ -4,11 +4,17 @@
 
 The Worker builds its Capy tools from `contracts/contract.json`. That file is derived from Capy's published API description, which is Capy's material, so it is **not shipped here**: not the description, not the derived file, not a built Worker. You generate it on your own machine from a copy of the description that you obtain yourself.
 
-- The description fetched from [Capy's API reference](https://docs.capy.ai/openapi.json) on 2026-12-19 (UTC) contains 122 operations in 358101 bytes. Its SHA-256 is `333ec6cf2dde1204fa25ff5e40dfaa79f288fd63088248e108fb0b92f7f0abbe`.
-- The generator must produce a 198572-byte contract with SHA-256 `3ef8e297902dc503c7f61597e79709104a1ed49f086c9d27f0231ffc45bc2353`.
+- The description fetched from [Capy's API reference](https://docs.capy.ai/openapi.json) on 2026-12-26 (UTC) contains 122 operations in 362866 bytes. Its SHA-256 is `b7df3d38ccf17d3d73e82eea5e61798c0cfb50bf9b396b9377f856ef8223af34`.
+- The generator must produce a 200036-byte contract with SHA-256 `2f7f78364f57c6a6ec5595b476e208e0f1511ce7ec24507748e02233a5fa73bc`.
 - `tools/contract/generate.mjs` accepts only that description and writes only that contract. Anything else stops with an explanation and writes nothing; tests and builds refuse to run without the pinned contract in place.
 - **Capy updates its description from time to time.** When it does, a copy fetched that day no longer matches the pin and is refused. A changed description requires a new qualification; it is never accepted automatically. Use `--fetch --save-openapi /private/path/reviewed.json` to retain the verified input outside this checkout, then rebuild with `--openapi` without a download. Both pins are checked before the archive is written, and existing files are never replaced. Back up the input privately alongside the matching Git revision. This does not guarantee future fresh installs from public sources: no immutable upstream download has been established, and this project does not distribute the description.
 - Whether you may obtain and use Capy's API description is between you and Capy's terms. This project grants no rights in it.
+
+## 2026-12-26 qualification
+
+The earlier source was `333ec6cf2dde1204fa25ff5e40dfaa79f288fd63088248e108fb0b92f7f0abbe`. It produced `3ef8e297902dc503c7f61597e79709104a1ed49f086c9d27f0231ffc45bc2353`. Separate downloads of the December 26 source matched. Both sources were available for comparison.
+
+The 122 routes, policy rows and 26 error tags stayed the same. The generated request differences were limited to schedule timing in automation creation and updates and Flex in two model selection schemas. The bridge still excludes schedule and model edits from automation updates. The new description also changes model and schedule responses, crew refusals, review configuration rights and Dock permission errors. A read of those fields grants no new write access. The qualified source and derived file stay private.
 
 ## 2026-12-19 qualification
 

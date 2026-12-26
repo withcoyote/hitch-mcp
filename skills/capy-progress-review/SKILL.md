@@ -19,6 +19,8 @@ Reconcile what was asked for with what the records show now, and tell the user w
 
 1. **Scope.** Confirm the project, and the captain, issues or threads to check. If the user said "everything", list the projects the connector can reach and ask which.
 2. **Read the current state once.** Use the listed issue, thread, message, captain and digest read tools. One pass per item. This runs when the user asks; it does not wake anything, and it must not loop or wait for change.
+   - For a scoped request check, prefer `bridge_attention_inbox` when listed. Inspect its coverage, continuation and unresolved Captains. Waiting or unread alone does not prove a user decision is needed.
+   - For the latest reply, use `bridge_recent_messages` when listed. Check completeness and truncation. Treat replayed records and progress updates as evidence of activity only.
 3. **Reconcile.** For each piece of work, compare the request with the latest record:
    - **Done with a receipt**: name the receipt (a link, a test result, a reply that states the outcome).
    - **Reported done, no receipt**: say so. Do not upgrade it.
@@ -36,5 +38,9 @@ Never say that tests pass, that something is merged, deployed or live, or that a
 
 A short list grouped as: needs your decision; blocked; in progress; done with receipts; not verified. Offer follow-up messages as drafts only.
 
+### A live run
+
+Only when the user asks to follow an active run, use one bounded `bridge_thread_progress` call if listed. Anchor it to the original receipt or a verified stream cursor. Report the last committed state if it stops early. Keep the cursor for a requested follow-up. Never resend or assume that `done` means success.
+
 ### A specific automation run
-When `bridge_automation_run_evidence` is available and you already know the automation and run IDs, use it to check those exact IDs. It reads at most the 20 most recent run rows and the linked thread's status, not its transcript. Report the run record and thread separately. A completed automation can have an idle thread without a verified commit, passing test, published artifact or deployment. If the link is unverified or the run is outside this window, say so. Get actual acceptance evidence separately before calling work done.
+When `bridge_automation_run_evidence` is available and you already know the automation and run IDs, use it to check those exact IDs. It reads at most the 20 most recent run rows and the linked thread's status, not its transcript. Report the run record and thread separately. If shown, distinguish the current schedule settings from the observed time between record creation and start. Do not infer the cause of a delay. A completed automation can have an idle thread without a verified commit, passing test, published artifact or deployment. If the link is unverified or the run is outside this window, say so. Get actual acceptance evidence separately before calling work done.

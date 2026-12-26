@@ -9,6 +9,7 @@ import { boundedText, unb64 } from './crypto.mjs';
 import { recordFileScopes } from './file-scopes.mjs';
 import { identityId } from './identities.mjs';
 import { failure, toolResult } from './results.mjs';
+import { scheduleEvidence } from './read-observation.mjs';
 import { recordBridgePost } from './bridge-posts.mjs';
 
 const ORIGIN = 'https://api.capy.ai', MAX_BYTES = 1_000_000, MAX_ERROR_BYTES = 65_536, TIMEOUT_MS = 30_000, UPLOAD_MS = 60_000;
@@ -17,7 +18,7 @@ export const MAX_UPLOAD = 1_048_576;
 const RESOURCE_ID = /^[A-Za-z0-9_-]{1,191}$/;
 const ERROR_TAGS = new Set([...contract.error_tags, 'capy/CrewRefused']);
 const CREW_REASONS = new Set(['not_found', 'cross_org', 'not_root', 'captain', 'archived', 'related', 'owner_outside',
-  'widening', 'narrowing', 'cross_project', 'device_access', 'moved', 'not_in_crew']);
+  'widening', 'narrowing', 'cross_project', 'device_access', 'moved', 'not_in_crew', 'mirrored']);
 const DOCK_REASONS = new Set(['offline', 'unverified', 'paused', 'revoked', 'source_not_allowed', 'project_not_allowed',
   'consent_required', 'cloud_not_allowed', 'dock_full']);
 const ASSISTANT = /^\s*\[([^\]\r\n]*[^\]\s])\s*·\s*assistant\]\s*/;
@@ -40,8 +41,8 @@ const GATED = {
 // Work content the agent may read, the everyday writes, preparing a file upload, and what keeps work in order:
 // thread housekeeping, folders and pins, labels, undoing a relation or a link, and stopping or releasing a
 // message. Not here on purpose: environment variables, standing automation control, usage and billing, review configuration,
-// board states and the issue prefix, taking a thread over, creating a captain and starting a review. The three
-// progress streams are long-lived responses and are not built.
+// board states and the issue prefix, taking a thread over, creating a captain and starting a review. The optional
+// thread progress tool consumes a bounded stream separately from these JSON operations.
 export const OPERATIONS = new Set([
   'attachments.download', 'attachments.list', 'captains.crew', 'captains.digest', 'captains.get', 'captains.list', 'docks.list', 'folders.list', 'folders.threads',
   'issues.comments', 'issues.fileDownload', 'issues.get', 'issues.labels', 'issues.list', 'issues.prefix', 'issues.relations', 'issues.states', 'issues.timeline',
@@ -128,6 +129,10 @@ const EDIT_AUTOMATION = ['name', 'description'];
 const automationSummary = ({ id, projectId, name, description, enabled, deleted }) => ({ id, projectId, name, description, enabled, deleted });
 function automationRead(data, { automationId }, env) {
   const summary = automationSummary(data);
+  if (env.CAPY_WORK_OVERVIEW_ENABLED === 'true') {
+    if (data.id !== automationId) return null;
+    Object.assign(summary, scheduleEvidence(data));
+  }
   if (!targetsEnabled(env) || data.dock === undefined) return summary;
   return data.id === automationId && isId(data.dock) ? { ...summary, dock: data.dock } : null;
 }
@@ -141,7 +146,7 @@ function automationEditReceipt(data, { automationId, dock }) {
 // Capy's answers about models and runs are cut down to fixed fields: no billing connection name, run thread or
 // failure text. A model's billing route is reduced to who pays. An answer that is not in the expected shape is not passed on.
 const STATUS = /^[a-z_]{1,32}$/, time = value => typeof value === 'string' ? value : null;
-function dockCatalog({ docks, pools }) {
+export function dockCatalog({ docks, pools }) {
   if (!Array.isArray(docks) || !docks.every(d => isId(d?.id) && typeof d.name === 'string'
     && (d.poolId === undefined || isId(d.poolId)) && ['added', 'connected', 'verified', 'revoked'].includes(d.state)
     && ['online', 'available', 'paused', 'verified', 'default'].every(key => typeof d[key] === 'boolean')
@@ -161,12 +166,13 @@ const isModel = model => typeof model?.id === 'string' && typeof model.name === 
   && Array.isArray(model.reasoningModes) && model.reasoningModes.every(mode => typeof mode === 'string' && mode.length <= 64)
   && MODEL_FLAGS.every(flag => typeof model[flag] === 'boolean');
 const modelRows = data => Array.isArray(data?.items) && data.items.every(isModel) ? data.items : null;
-export function modelCatalog(data) {
+export function modelCatalog(data, env) {
   const rows = modelRows(data);
   if (!rows) return null;
   const source = data.default?.source;
-  return { items: rows.map(({ id, name, route, reasoningModes, fast, pro, ultrafast }) =>
-    ({ id, name, paidBy: Object.hasOwn(PAID_BY, route) ? PAID_BY[route] : 'unknown', reasoningModes: reasoningModes.filter(mode => REASONING_MODES.includes(mode)), modes: { fast, pro, ultrafast } })),
+  return { items: rows.map(({ id, name, route, reasoningModes, fast, pro, ultrafast, flex }) =>
+    ({ id, name, paidBy: Object.hasOwn(PAID_BY, route) ? PAID_BY[route] : 'unknown', reasoningModes: reasoningModes.filter(mode => REASONING_MODES.includes(mode)), modes: { fast, pro, ultrafast,
+      ...(env?.CAPY_WORK_OVERVIEW_ENABLED === 'true' && typeof flex === 'boolean' ? { flex } : {}) } })),
   default: typeof data.default?.modelId === 'string'
     ? { modelId: data.default.modelId, source: DEFAULT_SOURCES.includes(source) ? source : null } : null };
 }
@@ -198,7 +204,7 @@ const cancelReceipt = (data, { automationId, runId }) => isRun(data, automationI
 // and permissions from the contract so new upstream fields cannot broaden these tools.
 const CURRENT_OPERATIONS = [
   { operation_id: 'models.list', description: 'List the models available to this Capy connection: ID, name, who pays (connected_subscription, member_key, organization_key or capy_credits; the connection’s own name is not shown), supported reasoning modes and fast, pro and ultrafast support, plus the default model and which default supplied it',
-    parameters: [], selectResult: modelCatalog },
+    parameters: [], selectResult: (data, _args, env) => modelCatalog(data, env) },
   { operation_id: 'reviews.pull', description: 'Read existing Capy review rounds and findings for a GitHub pull request, without starting a review',
     parameters: [
       { name: 'repo', in: 'query', required: true, schema: REPO },
@@ -233,7 +239,7 @@ const CURRENT_OPERATIONS = [
 // them off, so a mistyped setting cannot enable anything.
 export const OPTIONAL_WRITES = CURRENT_OPERATIONS.filter(op => op.category === 'write').map(op => op.name);
 export function offered(env, name) {
-  if (name === 'capy_docks_list') return targetsEnabled(env);
+  if (name === 'capy_docks_list') return targetsEnabled(env) || (env.CAPY_DOCK_READS_ENABLED === 'true' && !restrictedIdentity(env));
   if (!OPTIONAL_WRITES.includes(name)) return true;
   const named = String(env.CAPY_OPTIONAL_WRITES ?? '').split(',').map(part => part.trim()).filter(Boolean);
   return named.every(part => OPTIONAL_WRITES.includes(part)) && named.includes(name);
@@ -334,6 +340,10 @@ async function refusal(response, write) {
       details = { reason: body.reason, ...(typeof body.confirmable === 'boolean' ? { confirmable: body.confirmable } : {}) };
     }
     if (response.status === 409 && tag === 'capy/DockRefused' && DOCK_REASONS.has(body.reason)) details = { reason: body.reason };
+    if (response.status === 403 && tag === 'capy/Forbidden' &&
+        ['org_admin', 'admin_key', 'repo_write', 'project_access', 'captain_admin'].includes(body.required)) details = { required: body.required };
+    if (response.status === 402 && tag === 'capy/PaidFeatureUnavailable' &&
+        ['small', 'medium', 'large', 'ultra', 'hyper', 'bigguy', 'byok', 'docks'].includes(body.feature)) details = { feature: body.feature };
     if (response.status === 403 && tag === 'capy/DeviceAccessDenied') {
       details = {};
       if (['requested', 'denied', 'revoked', 'none'].includes(body.status)) details.deviceAccessStatus = body.status;

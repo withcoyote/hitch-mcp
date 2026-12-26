@@ -77,6 +77,20 @@ The Worker's log gets one `degraded` line when a problem starts or changes and o
 
 If Capy holds a message while device access is pending, Hitch marks the write as uncertain. Do not retry it or send a replacement. Check the original message in Capy. With `OWNERSHIP_ENABLED`, the uncertain write also blocks later owned writes to that thread. Hitch has no automatic way to reconcile or unlock a held send, and resolving device access in Capy does not clear that state in Hitch. An assistant should stop and report the original receipt to you; see `ownership_operation_pending` above. This rule covers Capy API writes. An HTTP refusal of a direct storage `PUT` during an upload still returns `storage_upload_failed`.
 
+## Read limits
+
+The [optional tools](../INSTALL.md#optional-read-tools) run on request. They do not change the watch list or start a background task.
+
+- **Inbox.** Read up to 50 Captains on a page. Keep the filters and pass `nextCursor` unchanged until it is null. The default checks reported Captain flags and at most eight flagged or uncertain rosters, three at once. `includeAllCrews` also checks unflagged rosters within this budget. The result stops at 100 items. Use `captainId` without a cursor for one unresolved Captain. Inspect the roster directly if the item limit persists. A complete page covers only the requested scope and mode.
+- **Transcript.** A cold Worker follows real forward cursors from the oldest page. A warm Worker can reopen the first page needed for the answer. It stores the cursor only. Each call also verifies the same thread and project before and after the read. Each page requests 50 events. The call reads at most 16 pages in 25 seconds, including any backward fill. A reply may contain 8,000 characters. A recent window contains at most 50 records of 1,600 characters each. Check `truncated`.
+- **Continuation.** After `incomplete`, pass `nextCursor` as `after` if available. When no continuation is present, the window could not be verified within the budget. For `unsettled`, wait for messages to settle. For `refresh_required`, use `refresh: true` without a cursor. A partial read cannot establish the latest reply.
+- **One run.** The progress tool uses [Capy streaming](https://docs.capy.ai/api-reference/streaming) with `until=run`. It opens one stream for 8 seconds by default, up to 18 seconds, 256 events or 1 MB. Use an actual event ID. The recent reader’s `lastPageAfter` can replay the final page, including an old reply. Explicit `fromStart: true` can replay all history. Do not use a tool call ID. A client with a progress token can receive up to eight progress messages. Verify the final result using committed records.
+- **Interruption.** Preserve `lastEventId` and respect `retryAfterMs` on a dropped stream or `retryAfterSeconds` on a rate limit. The Worker does not reconnect or resend. `done` ends observation. It does not establish task success. If the original send is uncertain, check its receipt before considering another action.
+- **Preflight.** Plan cloud use with the [published sizes and rates](https://docs.capy.ai/machines). Hyper uses 16 weighted minutes per awake minute. Big Guy uses 32. Included minutes use the existing fleet balance reader and its 60-second cache. An unavailable or missing allowance, or a known reset within the proposed window, leaves projected credit use unknown. Size eligibility, spending authority, free RAM and project access to a Dock require separate evidence.
+- **Refusals.** For ordinary tools, check `capy/Forbidden` and its reported `required` permission separately from `capy/PaidFeatureUnavailable` and its `feature`. A `mirrored` crew refusal is a reported reason to stop. Do not infer a permission from billing ownership. Review configuration remains outside this connector.
+
+To remove the optional reads, disable their settings and refresh the client catalog after the approved deployment. If machine selection was already on, it still exposes the Dock list. No database rollback is needed for the read settings.
+
 ## What is kept
 
 - **Kept across restarts, deploys and rollbacks:** read positions, issue states, queued wakes and their attempt counts. A run that died mid-send is picked up after two minutes.
@@ -135,7 +149,7 @@ Rolling back to v0.1.2 is safe. It ignores the newer `renew_sub:` records, so it
 
 ## Compatibility
 
-**Capy.** This version is pinned to the Capy API description fetched on 2026-12-19 and covers the parts of [Capy 0.12](https://capy.ai/changelog/0.12.0) used for conversations and handoffs. [contracts/PROVENANCE.md](../contracts/PROVENANCE.md) has the pins. When Capy publishes a newer description, `--fetch` stops until a release is qualified against it. A build pinned to an older description needs a matching local copy.
+**Capy.** This version is pinned to the Capy API description fetched on 2026-12-26 and covers the parts of [Capy 0.14](https://capy.ai/changelog/0.14.0) used for conversations and handoffs. [contracts/PROVENANCE.md](../contracts/PROVENANCE.md) has the pins. When Capy publishes a newer description, `--fetch` stops until a release is qualified against it. A build pinned to an older description needs a matching local copy.
 
 **Clients.**
 

@@ -51,7 +51,7 @@ Treat a review as a sample of recent records, not a full audit. If the assistant
 
 The assistant finds the Captain in `capy_captains_list` and uses its `id` as the `threadId` for `capy_messages_list`. It can check `needsYou` and `ask` on the Captain when present. For a crew conversation, find its thread id in `capy_captain_crew`. For other project conversations, use `capy_threads_list`.
 
-Message history starts with the oldest page. For recent context, follow `cursor` as `after` until it is null. If the cursor repeats or you reach the agreed reading limit, say where you stopped. A partial transcript can miss a later decision.
+If `bridge_recent_messages` is listed, use it for the [latest reply or a short history](#optional-read-tools). Otherwise message history starts with the oldest page. Follow `cursor` as `after` until it is null. If the cursor repeats or you reach the agreed reading limit, say where you stopped. A partial transcript can miss a later decision.
 
 After you approve a reply, `capy_message_send` posts it to the same thread. Hitch queues it by default so current work can finish. Drafting happens in the assistant. Sending a message can start billable Capy work.
 
@@ -66,6 +66,12 @@ To give the Captain a new piece of work with its own history, ask for a crew thr
 Once approved, `capy_thread_create` sends the brief as the first message with the project's `projectId` and the Captain's `captainId`. Keep the returned thread id to check progress. The [handoff skill](../skills/capy-work-handoff/SKILL.md) covers drafting, approval and checking an uncertain send.
 
 Capy picks where the thread runs unless you have [enabled machine selection](../INSTALL.md#choosing-where-work-runs). Then the assistant can use a dock or pool id from `capy_docks_list`, or a paired device if you supply its id and workspace. If the target is missing or unavailable, the assistant should ask before switching machines.
+
+### Planning parallel builds
+
+If the optional `bridge_workload_estimate` is listed, ask what a group of machines would use before approving the handoff. For example, six Medium machines awake for 30 minutes each with one sleep each take 384 machine minutes and need 48 GB together. Two groups of three, with the first fully asleep before the second starts, need at most 24 GB for this work. Both plans use 384 minutes if each machine stays awake just as long. The second takes longer.
+
+The estimate reports `capacity.ram_gb_if_all_awake` for the proposed machines only. Compare with current capacity if you have it. Remaining minutes alone cannot tell you whether a new machine will start. To save minutes, avoid duplicate builds or use a smaller machine when it can finish the same work efficiently.
 
 ## 4. Check what is waiting on you
 
@@ -89,6 +95,38 @@ The assistant can ask `capy_issues_list` for `order: "updated"` and `direction: 
 
 Use [capy-agent-evals](../skills/capy-agent-evals/SKILL.md) for bounded sampling and an explicit rubric, and [capy-learning-loop](../skills/capy-learning-loop/SKILL.md) for reviewed, reversible improvements. A task marked done is not necessarily successful. A historical review is not a causal model comparison. New work and writes still require explicit approval.
 
+## Optional read tools
+
+Check the connection’s tool list first. Use project and thread IDs from the active connection. The IDs below are examples.
+
+| Question | Read |
+|---|---|
+| Who needs an answer? | Call `bridge_attention_inbox` with a project ID. It checks Captain requests, replies owed and failures, then looks at crews with positive or missing request counts. Waiting or unread alone does not require an answer. For unflagged crew failures use `includeAllCrews: true`. Check every page and unresolved Captain before reporting coverage. |
+| What did the agent say last? | Call `bridge_recent_messages` with `threadId`. It returns the latest nonblank assistant reply. Set `mode: "recent"` and `limit: 10` for the last ten records, oldest first. Only `state: "complete"` reached the end. The text may be shortened. A progress note can be the latest reply. |
+| Is this run still going? | Call `bridge_thread_progress` with `threadId` and `after` from the original send receipt or the last returned `lastEventId`. Leave provisional text out of your answer. A closed run can still have failed. Verify the requested output separately. |
+| What would a run use? | Call `bridge_work_preflight` with the exact project and model. Compare the reported payer with the requested payer. Choose either a cloud workload or a Dock check if the tool lists that input. Neither will launch work. |
+
+For example, check a proposed model and two Medium machines with one sleep each.
+
+```json
+{
+  "projectId": "project_example",
+  "modelId": "example/model",
+  "requiredPayer": "connected_subscription",
+  "workload": {
+    "machine_size": "medium",
+    "machine_count": 2,
+    "awake_minutes_per_machine": 30
+  }
+}
+```
+
+This example needs 16 GB if the machines run together and uses 128 weighted machine minutes. The list price is the price before included minutes. The estimated credit use assumes no other usage. Unknown allowance, free RAM, model quota or charges stay unknown. A supported Flex flag does not enable Flex selection or guarantee a price.
+
+For an organization Dock, replace `workload` with `"dock": {"id": "dock_example", "source": "api"}`. Use the source for the intended work. Availability depends on the listed state, verification and allowed sources. A pool needs at least one available member for that source. The catalog cannot prove project access or reserve a machine. Stop if the requested target is unavailable.
+
+To investigate a late run, compare the current `schedules[].exactTime` in `capy_automation_get` with `bridge_automation_run_evidence`. False allows Capy’s [schedule offset](https://docs.capy.ai/automations). Null means the setting was absent or unknown. `createdToStartMs` measures the interval from record creation to start. Neither field proves which trigger fired or why an earlier run started late. Prompts, raw triggers and failure text stay out of these results.
+
 ## Tool notes
 
 `tools/list` is the source of truth for what a connection can call. A default install offers 74 tools, and your settings add or remove some.
@@ -104,7 +142,7 @@ Use [capy-agent-evals](../skills/capy-agent-evals/SKILL.md) for bounded sampling
 | Check whether a run finished | `bridge_automation_run_evidence` reads the run and its verified same-project thread. This can show reported lifecycle state, not working output, deployment or a successful test. |
 | Reconcile an uncertain send | `bridge_message_receipt_check` needs the original thread plus either the event ID or the original client key and pre-send cursor. It checks one bounded page or exact event, never replays a send or changes a fence. No match does not prove the message failed. |
 | Choose a model or machine size | Offered only when [`CAPY_THREAD_CHOICE_ENABLED`](../INSTALL.md#choosing-a-model-and-machine-size) is set. `capy_thread_create` then accepts `model` (`modelId`, `reasoningMode`, and the `fast`, `pro` or `ultrafast` modes) and `machineSize`. A model, reasoning mode or mode that `capy_models_list` does not include for the same key is refused, and nothing is created. |
-| List docks | With machine selection on and a connection that is not limited to specific projects, `capy_docks_list` returns organization docks and pools. It cannot discover paired devices. |
+| List docks | With Dock reads or machine selection on, an unrestricted connection to `capy_docks_list` returns organization docks and pools. It cannot discover paired devices. |
 | Choose a machine | With machine selection on, a new thread can name a `dock` or a `device`. Project-limited connections cannot call `capy_docks_list` or choose a target. A dock id seen in a permitted read grants no access to that dock. |
 | Change where an automation runs | With machine selection on, `capy_automation_get` includes the automation's saved `dock`. Set `dock` on `capy_automation_update` to change future runs. That write must also be in `CAPY_OPTIONAL_WRITES`, and it is unavailable when `OWNERSHIP_ENABLED` is on. |
 | Sort issues | `capy_issues_list` takes `order` (`priority`, `status`, `updated`, `created`, `due` or `title`) and `direction` (`asc` or `desc`). The default is ascending priority. For the next page, pass the returned cursor unchanged with the same sort. |
