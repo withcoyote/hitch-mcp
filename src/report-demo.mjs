@@ -45,5 +45,6 @@ export function demoReport() {
     for (let i = 0; i < 6; i++) group(1,['read',120+i*50],['bash',420+i*170]);
     samples.push(sampleThread(id,rows,window));
   }
+  for (const p of projects) p.active = threads.filter(t => t.projectId === p.projectId).length;
   return { demo:true, ...summarize({ window, threads, projects, samples, receipts, current:usage(4), previous:usage(5) }) };
 }

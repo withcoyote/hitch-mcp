@@ -70,7 +70,9 @@ Set `CAPY_REPORTS_ENABLED` to `"true"` in the Worker's `vars`, deploy and refres
 
 The default compares the last seven days with the preceding seven. Choose one to 14 days. `to` is an exclusive UTC end time ending in `Z`. The directory, current requests and GitHub checks are live observations. Archived threads are absent from the directory. Hitch can look up the ten largest unmatched billed thread IDs to recover costs. Combined private charges stay unattributed. If a billing window hits the 800-row limit, Hitch can split it once at a UTC day boundary. If either part is incomplete the amount stays unknown.
 
-Hitch checks up to 24 projects, 200 active-directory rows per project and one page of 50 Captains. It samples recently active non-Captain threads first. The tool reads up to six threads and three 50-record pages each by default, with a maximum of eight threads, 12 pages per thread and 24 pages in all. The local defaults are 12 threads and ten pages. Use `--limit` (1–500) and `--pages` (1–100) to adjust them. More pages mean more API calls. The first page starts at the oldest messages. A busy thread may end before you reach this week.
+Hitch checks up to 24 projects, 200 active-directory rows per project and one page of 50 Captains. It samples recently active non-Captain threads first. The tool reads up to six threads and three pages each by default, with a maximum of eight threads, 12 pages per thread and 24 pages in all. Hitch requests 50 messages per page. Capy can return more to keep a group together.
+
+The local defaults are 12 threads and ten pages. Use `--limit` (1–500) and `--pages` (1–100) to adjust them. More pages mean more API calls. The first page starts at the oldest messages. On a busy thread, the sample can end before you reach this week.
 
 Read `coverage.gaps` in the JSON result. For a `page_limit`, use the same thread, end time and returned `nextCursor`. Replace the sample values below.
 

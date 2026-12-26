@@ -188,6 +188,19 @@ test('replace the capped series with contiguous day ranges, never combine an inc
   assert.equal(partial.weekly.delta.billedUsd,null);
 });
 
+test('count a group past the requested page size once and still reject a repeated message', async t => {
+  const items = Array.from({ length: 59 }, (_, i) => ({ ...group(1,call('read',100)), id:'message_' + i }));
+  items.at(-1).calls.push(call('bash',11000));
+  const { client } = await setup(t,{},path => {
+    if (path.endsWith('/messages')) return Response.json({items,cursor:null,beforeCursor:null});
+  });
+  const result = await client.tool('bridge_work_report',{ pages:1 });
+  assert.equal(result.structuredContent.performance?.timed,60);
+  assert.equal(result.structuredContent.performance.groupMs,16800);
+  items.at(-1).id = items[0].id;
+  assert.equal((await client.tool('bridge_work_report',{ pages:1 })).structuredContent.error.code,'unverifiable_answer');
+});
+
 test('resume at a page boundary without reusing a different thread or publishing a false first group',async t=>{
   const cursor='event_0000000001';
   const {client}=await setup(t,{},(path,params)=>{

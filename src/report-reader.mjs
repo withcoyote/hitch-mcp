@@ -18,7 +18,7 @@ async function sample(row, args, window, { read, allowed, deadline }) {
     for (let n = 0; n < args.pages; n++) {
       if (Date.now() >= deadline - 3500) break;
       const page = await readMessagePage(read, path, cursor ? { after: cursor } : {});
-      if (page.items.length > 50) fixed('unverifiable_answer');
+      // Capy can keep a group together past the requested page size.
       for (const item of page.items) {
         if (seen.has(item.id)) fixed('unverifiable_answer');
         seen.add(item.id);
@@ -145,7 +145,7 @@ export const workReport = {
     days: { type: 'integer', minimum: 1, maximum: 14, description: 'Length of each window in days. Defaults to seven.' },
     to: { type: 'string', minLength: 20, maxLength: 24, description: 'Exclusive UTC end time ending in Z. Defaults to now.' },
     limit: { type: 'integer', minimum: 1, maximum: 8, description: 'Sample up to this many threads. Defaults to six.' },
-    pages: { type: 'integer', minimum: 1, maximum: 12, description: 'Pages per thread, 50 records each. Defaults to three. At most 24 pages per call.' },
+    pages: { type: 'integer', minimum: 1, maximum: 12, description: 'Pages per thread. Requests 50 records per page. Groups can run longer. Defaults to three pages. At most 24 pages per call.' },
     publicGitHubRepos: { type: 'array', maxItems: 5, uniqueItems: true, items: { type: 'string', pattern: repositoryPattern.source } },
     verifyCheck: { type: 'string', minLength: 3, maxLength: 160, pattern: '^[a-z0-9-]+/[^\\r\\n]+$',
       description: 'Trusted app-slug/check name for a post-deploy test of production on the merge commit.' }

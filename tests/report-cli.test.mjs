@@ -8,6 +8,7 @@ import test from 'node:test';
 import { demoReport } from '../src/report-demo.mjs';
 import { reportHtml, reportPolicy, reportText } from '../src/report-view.mjs';
 import { reportStyle } from '../src/report-style.mjs';
+import { summarize } from '../src/work-report.mjs';
 import worker from '../src/worker.mjs';
 
 const cli = ['bin/hitch.mjs','report'];
@@ -38,6 +39,9 @@ test('demo works without dependencies, credentials or network and matches the co
   assert.ok(result.headers.get('Content-Security-Policy').startsWith(reportPolicy));
   assert.ok(reportPolicy.includes(createHash('sha256').update(reportStyle).digest('base64')));
   assert.doesNotMatch(html,/<script|href="https?:|test_secret|project=private/);
+  const verified = data.delivery.items.find(p => p.state === 'verified');
+  const evidence = html.split('<details>').find(row => row.includes(verified.title));
+  assert.ok(evidence.includes(verified.merge) && evidence.includes(verified.deployedAt) && evidence.includes(verified.verifiedAt));
   assert.match(run('--demo'),/83\.5%/);
 });
 
@@ -56,4 +60,35 @@ test('untrusted thread labels stay plain text in HTML and terminal output', () =
   assert.doesNotMatch(reportText(r),/\x1b/);
   assert.match(reportHtml(r),/&lt;script&gt;/);
   assert.doesNotMatch(reportHtml(r),/<script>/);
+});
+
+test('the project table distinguishes namesakes, empty projects, zero charges and missing measurements', () => {
+  const projects = [
+    { projectId:'project_shop', name:'Home', active:1 },
+    { projectId:'project_guest', name:'Home', active:0 },
+    { projectId:'project_other', name:'Other <notes>', active:0 }
+  ];
+  const current = { coverage:{ complete:true }, groups:[
+    { dimensions:{ threadId:'thread_one' }, dollars:{ billedDollars:0 } },
+    { dimensions:{ threadId:'private' }, dollars:{ billedDollars:3.75 } }
+  ] };
+  const report = summarize({ window:demoReport().window, projects, current,
+    threads:[{id:'thread_one',projectId:'project_shop'}] });
+  const html = reportHtml(report);
+  const rows = [...html.matchAll(/<tr><th scope="row">Home · ([^<]+)<\/th>(.+?)<\/tr>/gs)];
+  assert.equal(rows.length,2);
+  assert.notEqual(rows[0][1],rows[1][1]);
+  assert.match(rows[0][2],/\$0\.00/);
+  assert.doesNotMatch(rows[1][2],/\$|0 ms/);
+  assert.match(html,/Other &lt;notes&gt;/);
+  assert.match(html,/\$3\.75 could not be matched to a project/);
+});
+
+test('a GitHub-only review does not suggest Capy coverage or billing access', () => {
+  const url = 'https://github.com/example/shop/pull/42';
+  const html = reportHtml(summarize({ window:demoReport().window, githubOnly:true, threads:[], extraPulls:[url] }));
+  assert.match(html,/Only supplied pull requests were checked/);
+  assert.match(html,/Unverified/);
+  assert.ok(html.includes('href="' + url + '"'));
+  assert.doesNotMatch(html,/active threads|Total billed|Timing coverage|What changed/i);
 });
