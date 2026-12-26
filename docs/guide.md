@@ -111,7 +111,7 @@ The first recap covers seven days. Later checks start five minutes before the pr
 
 - Read `items` for current requests and failures. A working thread with no activity for 30 minutes appears under `silent`. It may still be running.
 - Review the project counts, `reviewOmitted` and `unresolved`. An incomplete check leaves the previous time in place. Use a project filter or the thread list to see the rest.
-- An idle thread is a candidate for review. The evidence option samples recorded replies and shell timings. Open the underlying result before calling the work complete.
+- An idle thread is a candidate for review. Hitch samples replies from up to three of the newest idle work threads with activity in the window. It skips standing Captain conversations for this sample. A long read can resume on the next check. The timing comparison uses six measured shell or file read groups from one project. Check the result before calling the work complete.
 - The spending comparison uses billed dollars for two equal periods in the connection's usage scope. It flags new charges after a zero period or a doubling. The latest figures can change. A project filter skips the comparison.
 
 Omit `includeEvidence` for a metadata check with no transcript reads. Omit both inputs for a quick check of Captain flags. Hitch never marks a Capy thread read, sends a message or starts a job as part of this workflow.

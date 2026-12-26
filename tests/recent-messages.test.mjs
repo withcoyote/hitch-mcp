@@ -204,3 +204,26 @@ test('an authorization change before the final check does not save a new cursor'
   assert.equal((await latest()).error.code,'project_not_permitted');
   assert.equal(env.DB.raw.prepare('SELECT COUNT(*) AS n FROM hitch_read_positions').get().n,0);
 });
+
+test('a long read can resume on another Worker without exposing a partial answer', async t=>{
+  const {env,latest,pages,reads}=await setup(t);
+  env.CAPY_CATCH_UP_ENABLED='true';
+  const first=await latest({maxPages:1});
+  assert.equal(first.state,'incomplete');
+  assert.equal(first.positionStorage,'d1');
+  assert.deepEqual(first.items,[]);
+  const second=await latest({maxPages:1});
+  assert.equal(second.nextCursor,B);
+  assert.equal(second.bookmarkUsed,true);
+  assert.deepEqual(second.items,[]);
+  const end=await latest({maxPages:1});
+  assert.equal(end.state,'complete');
+  assert.equal(end.items[0].id,'current');
+  assert.deepEqual(reads,[null,A,B]);
+
+  // An unrelated, caller-supplied starting point cannot overwrite a verified bookmark.
+  pages.set(C,page([message('unrelated','newer?')],A));
+  assert.equal((await latest({after:C,maxPages:1})).state,'incomplete');
+  assert.equal((await latest()).items[0].id,'current');
+  assert.equal(reads.at(-1),B);
+});

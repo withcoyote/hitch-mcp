@@ -261,3 +261,51 @@ test('a moved project or a different Captain cannot supply evidence',async t=>{
   assert.equal(report.complete,false);
   assert.ok(report.unresolved.some(r=>r.reason==='unverified_captain'));
 });
+
+test('a recap samples newly started work before longstanding conversations and resumes a long transcript',async t=>{
+  const {run,data,api}=await setup(t);
+  const long=thread('long_job',LAGOON,{createdAt:at(now-60000),lastActivityAt:at(now-10000)});
+  data.sets.get(LAGOON).push(long,thread('old_work',LAGOON,{createdAt:at(now-12*day),lastActivityAt:at(now-1000)}));
+  data.captain.lastActivityAt=at(now-500);
+  data.intercept=(path,p)=>{
+    if(!path.endsWith('/threads/long_job/messages'))return;
+    const page=Number(p.get('after')?.split('_').at(-1)??0);
+    return Response.json({items:[{id:'answer_'+page,source:'assistant',text:'Result '+page,createdAt:at(now-10000)}],
+      cursor:page<16?'position_page_'+(page+1):null,beforeCursor:null});
+  };
+  const first=await run({includeEvidence:true});
+  assert.equal(first.catchUp.reviewCount,5);
+  assert.equal(first.catchUp.checkpoint,'not_advanced');
+  assert.equal(first.catchUp.evidence.replies[0].state,'incomplete');
+  assert.equal(first.catchUp.evidence.replies[0].threadId,'long_job');
+  assert.equal(first.catchUp.evidence.replies[0].text,undefined);
+  assert.ok(!api.calls.some(r=>/\/(jam_a|old_work)\/messages$/.test(r.path)));
+  const next=await run({includeEvidence:true});
+  assert.equal(next.complete,true);
+  assert.equal(next.catchUp.window.basis,'first_week');
+  assert.equal(next.catchUp.checkpoint,'saved');
+  assert.equal(next.catchUp.evidence.replies[0].messageId,'answer_16');
+  assert.equal(api.calls.filter(r=>r.path.endsWith('/long_job/messages')).length,17);
+});
+
+test('timing skips missing measurements, counts file reads and keeps the longest concurrent call',async t=>{
+  const {run,data,api}=await setup(t);
+  const times=[null,15500,75000,2900,null,890,8700,600,500,300];
+  const rows=times.map((ms,i)=>thread('job_'+i,LAGOON,{status:'working',createdAt:at(now-(i+1)*60000)}));
+  data.sets.set(LAGOON,rows);
+  data.intercept=path=>{
+    if(!path.endsWith('/messages'))return;
+    const index=Number(path.split('/').at(-2).slice(4));
+    const calls=[{tool:'web',durationMs:999999},{tool:'read',durationMs:times[index]}];
+    if(times[index]!==null)calls.push({tool:'bash',durationMs:200});
+    return Response.json({items:[{id:'tool',source:'tool',text:'',calls}],cursor:null,beforeCursor:null});
+  };
+  const r=await run({projectId:LAGOON,includeEvidence:true});
+  const perf=r.catchUp.evidence.performance;
+  assert.equal(perf.sampled,6);
+  assert.equal(perf.examined,8);
+  assert.equal(perf.recentMedianMs,15500);
+  assert.equal(perf.previousMedianMs,890);
+  assert.equal(perf.signal,'slower_sample');
+  assert.equal(api.calls.filter(c=>c.path.endsWith('/messages')).length,8);
+});

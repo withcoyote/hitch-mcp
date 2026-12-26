@@ -4,7 +4,7 @@ import { filterProjectRows, projectAllowed } from './identities.mjs';
 import { fixed, observe, observedTime } from './read-observation.mjs';
 import { loadPosition, positionKey, savePosition } from './read-positions.mjs';
 import { failure } from './results.mjs';
-import { firstShellGroup, latestForReview } from './thread-reads.mjs';
+import { firstToolGroup, latestForReview } from './thread-reads.mjs';
 import { usageTools } from './usage.mjs';
 
 const DAY = 86400000, OVERLAP = 5 * 60000, QUIET = 30 * 60000;
@@ -180,29 +180,41 @@ const medianOfThree = samples => [...samples].sort((a,b) => a-b)[1];
 
 async function performanceSample(env, rows, read, access, start) {
   const groups = new Map();
-  for (const row of rows.filter(r => observedTime(r.createdAt)).sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))) {
+  for (const row of rows) {
+    if (!row.createdAt) continue;
     if (!groups.has(row.projectId)) groups.set(row.projectId, []);
     groups.get(row.projectId).push(row);
   }
   const group = [...groups.values()].find(list => list.length >= 6 && Date.parse(list[0].createdAt) >= start);
   if (!group) return { signal: 'insufficient_data', sampled: 0 };
   const projectId = group[0].projectId;
-  const samples = await batches(group.slice(0, 6), async row => {
-    if (access.shellTimes.has(row.id)) return access.shellTimes.get(row.id);
-    if (Date.now() >= access.deadline - 4000) return null;
-    const result = await firstShellGroup(env, { projectId, threadId: row.id }, read, access);
-    return result.durationMs;
-  });
-  const sampled = samples.filter(Number.isFinite).length;
-  if (sampled !== 6) return { signal: 'insufficient_data', projectId, sampled };
+  const candidates = group.slice(0, 12), samples = [];
+  let examined = 0;
+  while (samples.length < 6 && examined < candidates.length && Date.now() < access.deadline - 4000) {
+    const batch = candidates.slice(examined, examined + Math.min(3, 6 - samples.length));
+    const times = await Promise.all(batch.map(async row => {
+      if (access.firstDurations.has(row.id)) return access.firstDurations.get(row.id);
+      const result = await firstToolGroup(env, { projectId, threadId: row.id }, read, access);
+      return result.durationMs;
+    }));
+    samples.push(...times.filter(Number.isFinite));
+    examined += batch.length;
+  }
+  const sampled = samples.length;
+  if (sampled !== 6) return { signal: 'insufficient_data', projectId, sampled, examined };
   const recentMedianMs = medianOfThree(samples.slice(0,3)), previousMedianMs = medianOfThree(samples.slice(3));
   const slower = recentMedianMs >= 2 * previousMedianMs && recentMedianMs - previousMedianMs >= 10000;
-  return { signal: slower ? 'slower_sample' : 'no_slowdown_detected', projectId, sampled, recentMedianMs, previousMedianMs,
-    metric: 'first_timed_shell_group_on_first_page', scope: 'three_newest_vs_three_prior_in_one_project' };
+  return { signal: slower ? 'slower_sample' : 'no_slowdown_detected', projectId, sampled, examined, recentMedianMs, previousMedianMs,
+    metric: 'first_timed_shell_or_file_read_group_on_first_page', scope: 'three_newest_timed_vs_three_prior_in_one_project' };
 }
 
 async function evidence(env, review, rows, read, access, window) {
-  const replies = await batches(review.slice(0, 3), async ({projectId,threadId}) => {
+  // Standing Captain conversations remain in the decision and activity lists.
+  // Sample the most recently started work to avoid replaying months of history.
+  rows.sort((a,b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
+  const candidates = new Set(review.map(row => row.threadId));
+  const recent = rows.filter(row => candidates.has(row.id)).slice(0, 3);
+  const replies = await batches(recent, async ({ projectId, id: threadId }) => {
     const ref = { projectId, threadId, taskOutcome: 'not_verified' };
     if (Date.now() >= access.deadline - 4000) return { ...ref, state: 'incomplete' };
     const r = await latestForReview(env, { projectId, threadId }, read, access);
@@ -213,7 +225,7 @@ async function evidence(env, review, rows, read, access, window) {
       text: row.text.slice(0, 400), truncated: row.truncated || row.text.length > 400 };
   });
   const performance = await performanceSample(env, rows, read, access, window.start);
-  return { replies, performance, sampled: true };
+  return { replies, performance, sampled: true, replyScope: 'three_newest_started_idle_work_threads_with_activity' };
 }
 
 async function readActivity(env, args, read, access, window) {
@@ -221,7 +233,7 @@ async function readActivity(env, args, read, access, window) {
   const activity = collect(data, window);
   const sample = args.includeEvidence
     ? await evidence(env, activity.review, data.threads.filter(row => !data.parents.has(row.id)), read,
-      { ...access, shellTimes: new Map() }, window)
+      { ...access, firstDurations: new Map() }, window)
     : null;
   return { data, ...activity, sample };
 }
@@ -257,7 +269,7 @@ async function catchUp(env, args, read, access) {
 const runReport = observe(catchUp, 25000);
 export const catchUpInbox = {
   ...attentionInbox,
-  description: 'What needs me? Set includeAllCrews and includeEvidence true without a limit to check current requests, failures, quiet work, activity since the last complete check, a sample of committed replies and shell timings, and billed usage. The first check covers seven days. Use since to replay without moving the checkpoint. Check unresolved, reviewOmitted and each project. Idle does not prove success. Without includeAllCrews, check Captain flags. No Capy changes.',
+  description: 'What needs me? Set includeAllCrews and includeEvidence true without a limit to check current requests, failures, quiet work, activity since the last complete check, a sample of committed replies and shell or file read timings, and billed usage. The first check covers seven days. Use since to replay without moving the checkpoint. Check unresolved, reviewOmitted and each project. Idle does not prove success. Without includeAllCrews, check Captain flags. No Capy changes.',
   inputSchema: { ...attentionInbox.inputSchema, properties: { ...attentionInbox.inputSchema.properties,
     since: { type: 'string', minLength: 20, maxLength: 24, description: 'Replay from a UTC timestamp ending in Z within the last 31 days.' },
     includeEvidence: { type: 'boolean', description: 'Read a small transcript sample for replies and first shell group timing.' }

@@ -34,12 +34,12 @@ export function latestForReview(env, args, read, access) {
   return checkedThread(env, args, read, access, recent);
 }
 
-function shellDuration(page) {
+function firstToolDuration(page) {
   for (const row of page.items) {
     if (row.source !== 'tool' || !Array.isArray(row.calls)) continue;
     let durationMs = null;
     for (const call of row.calls) {
-      if (call?.tool === 'bash' && Number.isFinite(call.durationMs) && call.durationMs >= 0) {
+      if ((call?.tool === 'bash' || call?.tool === 'read') && Number.isFinite(call.durationMs) && call.durationMs >= 0) {
         durationMs = Math.max(durationMs ?? 0, call.durationMs);
       }
     }
@@ -48,9 +48,9 @@ function shellDuration(page) {
   return null;
 }
 
-export function firstShellGroup(env, args, read, access) {
+export function firstToolGroup(env, args, read, access) {
   return checkedThread(env, args, read, access, async (_env, _args, get, { path }) =>
-    ({ durationMs: shellDuration(await readMessagePage(get, path, {})) }));
+    ({ durationMs: firstToolDuration(await readMessagePage(get, path, {})) }));
 }
 
 // Installations without persistent positions can reuse a cursor on a warm Worker.
@@ -86,7 +86,7 @@ function summarize(row, size) {
   return { id: row.id, source: row.source, createdAt, text: row.text.slice(0, size), truncated: row.text.length > size };
 }
 
-async function recent(env, args, read, { grant, thread, path, deadline, shellTimes }) {
+async function recent(env, args, read, { grant, thread, path, deadline, firstDurations }) {
   const { mode = 'latest_reply', maxPages = 16, refresh = false } = args;
   if ((mode === 'latest_reply' && args.limit !== undefined) || (refresh && args.after)) fixed('invalid_arguments');
   const limit = mode === 'latest_reply' ? 1 : args.limit ?? 10;
@@ -129,7 +129,7 @@ async function recent(env, args, read, { grant, thread, path, deadline, shellTim
       throw e;
     }
     pagesRead++;
-    if (pagesRead === 1 && !start) shellTimes?.set(thread.id, shellDuration(page));
+    if (pagesRead === 1 && !start) firstDurations?.set(thread.id, firstToolDuration(page));
     if (backward && page.beforeCursor && seen.has('before:' + page.beforeCursor)) return response('unsettled');
     if (pagesRead === 1 || backward) before = page.beforeCursor;
     // Groups can exceed the nominal page size. Keep only the requested tail, in Capy's order.
@@ -159,7 +159,11 @@ async function recent(env, args, read, { grant, thread, path, deadline, shellTim
     return { ...response('complete', null, window.map(entry => entry.row)), lastPageAfter: after,
       ...((!args.after || (next && next !== args.after)) && { save: record(next) }) };
   }
-  return response('incomplete', backward ? null : after);
+  // A real forward cursor can resume a long read. Never save a partial reply,
+  // move the recap time or promote an arbitrary user-supplied starting point.
+  const partial = response('incomplete', backward ? null : after);
+  if (durable && !args.after && pagesRead && partial.nextCursor) partial.save = record(partial.nextCursor);
+  return partial;
 }
 
 export const recentMessages = {
