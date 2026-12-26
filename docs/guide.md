@@ -67,6 +67,12 @@ Once approved, `capy_thread_create` sends the brief as the first message with th
 
 Capy picks where the thread runs unless you have [enabled machine selection](../INSTALL.md#choosing-where-work-runs). Then the assistant can use a dock or pool id from `capy_docks_list`, or a paired device if you supply its id and workspace. If the target is missing or unavailable, the assistant should ask before switching machines.
 
+### Planning parallel builds
+
+If the optional `bridge_workload_estimate` is listed, ask what a group of machines would use before approving the handoff. For example, six Medium machines awake for 30 minutes each with one sleep each take 384 machine minutes and need 48 GB together. Two groups of three, with the first fully asleep before the second starts, need at most 24 GB for this work. Both plans use 384 minutes if each machine stays awake just as long. The second takes longer.
+
+The estimate reports `capacity.ram_gb_if_all_awake` for the proposed machines only. Compare with current capacity if you have it. Remaining minutes alone cannot tell you whether a new machine will start. To save minutes, avoid duplicate builds or use a smaller machine when it can finish the same work efficiently.
+
 ## 4. Check what is waiting on you
 
 When you come back later in the same conversation:

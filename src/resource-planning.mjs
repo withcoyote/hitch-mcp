@@ -24,11 +24,13 @@ export function estimateWorkload(args) {
     inputs: { machine_size: args.machine_size, machine_count: args.machine_count,
       awake_minutes_per_machine: args.awake_minutes_per_machine, sleep_cycles_per_machine: sleeps },
     machine: { ram_gb: size.ram_gb, machine_minutes_per_awake_minute: size.multiplier },
+    capacity: { ram_gb_if_all_awake: size.ram_gb * args.machine_count },
     estimate: { active_machine_minutes: active, wind_down_machine_minutes: windDown, total_machine_minutes: active + windDown },
     allowance: { remaining_included_machine_minutes: null, source: 'not_observed' },
     billing: { additional_charge_usd: null, reason: 'current_included_allowance_and_billing_settings_required' },
     admission: { authorized: false, reserved: false, reason: 'planning_only' },
     notes: [
+      'RAM is the allocation for these machines awake together. Free fleet RAM is unknown. Staggering starts can reduce peak allocation without reducing total machine minutes.',
       'Count distinct cloud machines, not agents sharing the same machine.',
       'Awake time includes setup, builds, previews, and waits; enter time excluding the additional sleep wind-down.',
       'Actual machine size availability depends on the active Capy plan.',
@@ -42,7 +44,7 @@ export function estimateWorkload(args) {
 export function resourcePlanningTools(env) {
   if (env.RESOURCE_PLANNING_ENABLED !== 'true') return [];
   return [{ name: 'bridge_workload_estimate',
-    description: 'Estimate Capy cloud machine minutes for a proposed workload, including sleep wind-down. Counts machines rather than agents. Planning only: observes no remaining allowance, reserves no capacity, grants no execution approval, and changes no placement or billing.',
+    description: 'Estimate Capy cloud machine minutes including sleep wind-down and the RAM needed if all proposed machines are awake together. Planning only. Does not observe free RAM or allowance, reserve capacity, authorize execution, or change placement or billing.',
     inputSchema: { type: 'object', properties: {
       machine_size: { type: 'string', enum: Object.keys(SIZES) },
       machine_count: { type: 'integer', minimum: 1, maximum: 16 },

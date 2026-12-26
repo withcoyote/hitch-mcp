@@ -20,6 +20,9 @@ Write one brief the receiver can act on without the conversation, send it once, 
 1. **Verify the destination.** Match the project and Captain using the listed tools. Ask if either is ambiguous.
    - To reply, use the Captain’s `id` as `threadId` in `capy_message_send`. For a new crew thread, pass that ID as `captainId` to `capy_thread_create` in the same project.
    - If the user named a machine for new work, resolve a dock or pool with `capy_docks_list`, or use the paired device ID and workspace the user supplied. If the target is unavailable or unsupported, stop and report it. Never silently substitute another machine.
+   - For parallel cloud work, check who already owns each task. Reuse an existing thread when it fits. Share read-only work where permitted and keep concurrent writers in separate checkouts.
+   - If listed, use `bridge_workload_estimate` for each machine size. Count distinct machines and include setup and waits. Sum RAM for overlapping groups and machine minutes for **all** groups. A permitted `capy_usage_balance` can show remaining minutes. Neither tool reports free fleet RAM or reserves capacity.
+   - Propose the smallest proven machine size and a limit on simultaneous builds. If capacity blocks a start, queue the work behind a checkpoint instead of retrying in a loop. Record the revision and results before releasing an idle machine under the owner's existing permissions. Keep independent checks and rerun any check whose inputs changed.
 2. **Draft the brief**, as short as it can be while complete:
    - **Goal**: the outcome wanted, in one or two sentences.
    - **Not in scope**: what to leave alone.
