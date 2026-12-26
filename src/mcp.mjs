@@ -14,6 +14,7 @@ import { crewStatus } from './crew-status.mjs';
 import { threadProgress } from './thread-progress.mjs';
 import { recentMessages } from './thread-reads.mjs';
 import { attentionInbox } from './attention.mjs';
+import { catchUpInbox } from './catch-up.mjs';
 import { workPreflight } from './work-preflight.mjs';
 import { inspectionTools } from './connection-inspection.mjs';
 import { workEvidenceTools } from './work-evidence.mjs';
@@ -89,7 +90,7 @@ function server(env, grant, client, ctx, diagnostic, origin) {
   const ownTools = bridgeTools.filter(tool => client === 'chatgpt' || !WATCH_CHANGES.has(tool.name));
   const planning = resourcePlanningTools(env);
   const overview = env.CAPY_WORK_OVERVIEW_ENABLED === 'true'
-    ? [attentionInbox, recentMessages, threadProgress, workPreflight(env, planning[0])] : [];
+    ? [env.CAPY_CATCH_UP_ENABLED === 'true' ? catchUpInbox : attentionInbox, recentMessages, threadProgress, workPreflight(env, planning[0])] : [];
   const tools = [...ownTools, ...ordinaryTools, ...workEvidenceTools, ...inspectionTools, ...overview, ...continuity, ...crewTools(env), ...connectionDelegationTools(env),
     ...(client === 'chatgpt' ? chatRoutingTools(env) : []), ...planning, ...usageTools(env),
     ...(!restrictedIdentity(env) ? workspaceAgentTools(env) : []), ...profileTools(env),

@@ -15,7 +15,7 @@ async function setup(t) {
   const env = identityEnvironment(), requests = [];
   env.CAPY_WORK_OVERVIEW_ENABLED = 'true';
   const c = await connection(env,'kiwi_crew');
-  const state = { projectId:HARBOR, response:()=>stream(status + reply + done) };
+  const state = { projectId:HARBOR, response:()=>stream(status + reply + done), pages:[] };
   t.mock.method(globalThis, 'fetch', async (address,init) => {
     const url = new URL(address);
     assert.equal(init.redirect, 'manual');
@@ -25,8 +25,12 @@ async function setup(t) {
       requests.push(url);
       return state.response(init.signal);
     }
+    if (url.pathname.endsWith('/messages')) {
+      state.pages.push(url.searchParams.get('after'));
+      return state.transcript?.(url) ?? new Response(null, { status: 503 });
+    }
     assert.equal(url.pathname,'/api/v1/threads/' + threadId);
-    return Response.json({id:threadId,projectId:state.projectId});
+    return Response.json({id:threadId,projectId:state.projectId,status:state.status});
   });
   return {env,c,state,requests,run:async args=>(await c.tool(name, {threadId,after,...args})).structuredContent};
 }
@@ -52,6 +56,73 @@ test('split UTF-8, CRLF and provisional events yield one committed answer and it
   assert.equal(requests.length,1);
   assert.equal(requests[0].searchParams.get('after'),after);
   assert.equal(requests[0].searchParams.get('until'),'run');
+});
+
+test('unreadable stream recovers committed records after the receipt, without claiming run completion', async t => {
+  const {state,run,requests}=await setup(t);
+  state.status='working';
+  state.response=()=>stream(status+event('assistant',{text:'draft only'})+'event: transcript\ndata: invalid\n\n');
+  state.transcript=() => {
+    const first=state.pages.length===1;
+    if (!first) state.status='idle';
+    return Response.json({ items:[{id:first?'row_a':'row_b',source:'assistant',text:first?'early':'posted'}],
+      cursor:first?committed:null,beforeCursor:'older_0000000001' });
+  };
+  const result=await run();
+  assert.deepEqual(state.pages,[after,committed]);
+  assert.equal(requests.length,1);
+  assert.equal(result.state,'snapshot');
+  assert.equal(result.source,'transcript');
+  assert.equal(result.streamError,'capy_response_unreadable');
+  assert.equal(result.status,'idle');
+  assert.equal(result.latestReply.text,'posted');
+  assert.equal(result.lastEventId,committed);
+  assert.equal(result.committed,2);
+  assert.equal(result.taskOutcome,'not_verified');
+  assert.doesNotMatch(JSON.stringify(result),/draft only|early/);
+});
+
+test('a fallback never reaches behind the receipt or takes an unsettled page for the answer', async t => {
+  const {state,run}=await setup(t);
+  state.status='working';
+  state.response=()=>new Response(null,{status:503});
+  state.transcript=()=>Response.json({items:[{id:'tool_row',source:'tool',text:'private'}],cursor:null,beforeCursor:committed});
+  const first=await run();
+  assert.deepEqual(state.pages,[after]);
+  assert.equal(first.state,'snapshot');
+  assert.equal(first.latestReply,null);
+  assert.equal(first.lastEventId,after);
+  state.transcript=()=>Response.json({items:[{id:'a',source:'assistant',text:'not final'}],cursor:after,beforeCursor:null});
+  const second=await run();
+  assert.equal(second.state,'unsettled');
+  assert.equal(second.latestReply,null);
+});
+
+test('authorization, cancellation, rate limits and wrong-thread streams do not trigger transcript reads',async t=>{
+  const {state,run}=await setup(t);
+  state.status='idle';
+  for(const refusal of [401,403,429]) {
+    state.response=()=>new Response(null,{status:refusal});
+    assert.ok((await run()).error);
+  }
+  state.response=()=>stream(event('status',{threadId:'wrong',status:'working'})+reply);
+  assert.ok((await run()).error);
+  state.response=()=>stream(status+event('error',{code:'forbidden'}));
+  assert.equal((await run()).error.code,'capy_forbidden');
+  assert.deepEqual(state.pages,[]);
+});
+
+test('a project move during a fallback suppresses all records',async t=>{
+  const {state,run}=await setup(t);
+  state.status='idle';
+  state.response=()=>stream(status+'event: transcript\ndata: invalid\n\n');
+  state.transcript=()=>{
+    state.projectId=HOME;
+    return Response.json({items:[{id:'a',source:'assistant',text:'hidden'}],cursor:null,beforeCursor:null});
+  };
+  const result=await run();
+  assert.equal(result.error.code,'project_not_permitted');
+  assert.doesNotMatch(JSON.stringify(result),/hidden/);
 });
 
 test('a dropped stream resumes from the last SSE ID and does not replay an uncommitted fragment', async t=>{
@@ -189,4 +260,19 @@ test('a client progress token receives bounded notifications on the original MCP
   assert.ok(notices.every((m,i)=>m.params.progressToken===0 && m.params.progress===i+1));
   assert.doesNotMatch(JSON.stringify(notices),/Saved|row_1/);
   assert.equal(messages.at(-1).result.structuredContent.state,'done');
+});
+
+test('disconnect without records uses the transcript and pauses on partial progress',async t=>{
+  const {state,run}=await setup(t);
+  state.status='working';
+  state.response=()=>stream(status+event('assistant',{text:'private draft'}));
+  state.transcript=()=>Response.json({items:[{id:'pending',source:'assistant',text:'prior page'}],
+    cursor:'cursor_000000000'+state.pages.length,beforeCursor:null});
+  const r=await run();
+  assert.equal(r.state,'incomplete');
+  assert.equal(r.streamError,'stream_interrupted');
+  assert.equal(r.pagesRead,4);
+  assert.equal(r.lastEventId,'cursor_0000000004');
+  assert.equal(r.latestReply,null);
+  assert.doesNotMatch(JSON.stringify(r),/private draft|prior page/);
 });

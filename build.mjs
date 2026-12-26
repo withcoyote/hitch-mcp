@@ -9,7 +9,7 @@ try { verify(); } catch (e) {
   console.error('contract: ' + e.message);
   process.exit(1);
 }
-const { capyOperation, capyTools } = await import(new URL('./src/capytools.mjs', import.meta.url).href);
+const { capyOperation, capyTools, OPERATIONS } = await import(new URL('./src/capytools.mjs', import.meta.url).href);
 const usedOperations = new Set(capyTools.map(tool => capyOperation(tool.name)));
 
 // Zod registers its English messages itself and nothing here selects another language, so the other locales
@@ -30,7 +30,12 @@ const usedContract = {
   setup(b) {
     b.onLoad({ filter: /[\\/]contracts[\\/]contract\.json$/ }, args => {
       const contract = JSON.parse(readFileSync(args.path, 'utf8'));
-      const operations = contract.operations.filter(op => usedOperations.has(op.operation_id));
+      // Locally defined inputs replace the full upstream body for these operations.
+      const operations = contract.operations.filter(op => usedOperations.has(op.operation_id)).map(op => {
+        if (OPERATIONS.has(op.operation_id)) return op;
+        const { operation_id, name, method, path, category } = op;
+        return { operation_id, name, method, path, category };
+      });
       if (operations.length !== usedOperations.size) throw new Error('The contract is missing an operation the Worker reads.');
       return { contents: JSON.stringify({ ...contract, operations }), loader: 'json' };
     });

@@ -22,6 +22,8 @@
     // "OAUTH_CLIENTS": "chatgpt,claude"
     // Optional reads. Add a comma after each previous active setting.
     // "CAPY_WORK_OVERVIEW_ENABLED": "true"
+    // For catch-up, enable work overview and apply migration 0010 on older databases.
+    // "CAPY_CATCH_UP_ENABLED": "true"
     // "RESOURCE_PLANNING_ENABLED": "true"
     // "CAPY_DOCK_READS_ENABLED": "true"
     // Optional execution targets for unrestricted connections. Add a comma after the previous active

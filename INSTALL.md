@@ -225,6 +225,7 @@ All are off or empty unless set.
 | `OAUTH_REDIRECT_URIS` | Extra sign-in redirect addresses you admit for another MCP client. Default none. |
 | `CAPY_OPTIONAL_WRITES` | Comma-separated names of newer Capy write tools to offer: `capy_automation_update`, `capy_automation_run_cancel`, `capy_captain_crew_add`, `capy_captain_crew_remove`, `capy_review_update_finding_statuses`. Default none. A name that is not one of the five switches all five off. |
 | `CAPY_WORK_OVERVIEW_ENABLED` | `"true"` adds four read tools for pending requests, recent messages, a single run and preflight. Also shows reported Flex support and schedule timing. See [read settings](#optional-read-tools). |
+| `CAPY_CATCH_UP_ENABLED` | With work overview on, `"true"` enables the [catch-up view](docs/guide.md#what-needs-me) and saves read positions in D1. Apply migration 0010 on an existing database first. |
 | `CAPY_DOCK_READS_ENABLED` | `"true"` adds organization Dock discovery for unrestricted profiles. It grants no placement control. |
 | `CAPY_EXECUTION_TARGETS_ENABLED` | The string `"true"` lets approved clients [choose where work runs](#choosing-where-work-runs). |
 | `CAPY_THREAD_CHOICE_ENABLED` | Lets `capy_thread_create` [choose a model and machine size](#choosing-a-model-and-machine-size). `"true"` for every profile, or a JSON array of profile ids. |
@@ -354,9 +355,10 @@ Any program on the same computer can claim a loopback address, so approve a pair
 
 ## Optional read tools
 
-Leave the settings unset to keep the existing catalog. Each setting accepts the lowercase string `"true"`. Refresh the client’s tool list after an approved deployment. No new credentials or database changes are required for these reads.
+Leave the settings unset to keep the existing catalog. Each setting accepts the lowercase string `"true"`. Refresh the client's tool list after deployment. These reads need no new credentials. Only the catch-up setting needs a new table on older installations.
 
 - `CAPY_WORK_OVERVIEW_ENABLED` adds `bridge_attention_inbox`, `bridge_recent_messages`, `bridge_thread_progress` and `bridge_work_preflight` to both clients. A progress request opens one short Capy stream. It does not subscribe to events or turn on notifications.
+- `CAPY_CATCH_UP_ENABLED` adds `since` and `includeEvidence` to the inbox. On an existing database, follow [Upgrading](docs/operations.md#upgrading) and apply `migrations/0010-read-positions.sql` before turning this on. A fresh `schema.sql` already includes it. Review the [storage limits](SECURITY.md) and update the privacy notice. The inbox uses the existing usage scope and never enables billing access.
 - `RESOURCE_PLANNING_ENABLED` adds the cloud workload input to preflight and enables the standalone planner. Preflight can only read included minutes when this same connection already has `capy_usage_balance`. Leave usage and fleet scope unchanged if the profile should not see them.
 - `CAPY_DOCK_READS_ENABLED` makes `capy_docks_list` available by itself. It also adds the Dock input to preflight when both tools are enabled. A profile limited to named projects gets neither Dock lookup. A Dock and a cloud plan are separate alternatives. Compare them with separate calls.
 

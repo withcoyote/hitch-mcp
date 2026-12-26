@@ -183,3 +183,44 @@ test('put only known permission, plan and mirrored-crew refusal codes into tool 
     assert.deepEqual(result.error, { code: 'upstream_http_error', status, tag: body._tag, ...detail });
   }
 });
+
+test('a catalog default outside the connection and an unlisted current model never imply subscription coverage', async t=>{
+  const {run,data,client}=await setup(t);
+  data.models.default={modelId:'example/default',source:'org'};
+  const catalog=(await client.tool('capy_models_list')).structuredContent;
+  assert.equal(catalog.defaultBilling.paidBy,'unknown');
+  assert.match(catalog.defaultBilling.warning,/unconfirmed/);
+  const missing=await run({modelId:'example/current'});
+  assert.equal(missing.subscriptionCoverage,'unknown');
+  assert.equal(missing.payerMatches,null);
+  assert.match(missing.billingWarning,/unconfirmed/);
+  assert.deepEqual(missing.defaultBilling,catalog.defaultBilling);
+  const credits=await run({requiredPayer:'connected_subscription'});
+  assert.equal(credits.subscriptionCoverage,'different_payer');
+  assert.match(credits.billingWarning,/Capy credits/);
+  assert.match(credits.billingWarning,/requested payer/);
+  assert.equal(credits.spendingAuthorized,false);
+  const ready=(await client.tool('bridge_model_readiness',{projectId:HARBOR,modelId:model.id})).structuredContent;
+  assert.match(ready.billingWarning,/Capy credits/);
+  assert.equal(ready.workStarted,false);
+});
+
+test('only one exact subscription route counts, independently of requested payer and unreported quota', async t=>{
+  const {run,data}=await setup(t);
+  const seat={...model,route:'member_seat'};
+  data.models={items:[seat],default:{modelId:seat.id,source:'personal'}};
+  const yes=await run({requiredPayer:'connected_subscription'});
+  assert.equal(yes.subscriptionCoverage,'reported');
+  assert.equal(yes.billingWarning,null);
+  assert.equal(yes.defaultBilling.warning,null);
+  assert.equal(yes.connectedSubscriptionQuota,null);
+  assert.equal(yes.spendingAuthorized,false);
+  assert.match((await run({requiredPayer:'capy_credits'})).billingWarning,/requested payer/);
+  for(const items of [[seat,model],[{...model,route:'future'}],[]]) {
+    data.models.items=items;
+    const uncertain=await run();
+    assert.equal(uncertain.paidBy,'unknown');
+    assert.match(uncertain.billingWarning,/unconfirmed/);
+    assert.match(uncertain.defaultBilling.warning,/unconfirmed/);
+  }
+});

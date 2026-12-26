@@ -1,7 +1,7 @@
 import { CapyError } from './capy.mjs';
-import { canonical, sha256hex } from './crypto.mjs';
-import { identityId, projectAllowed } from './identities.mjs';
-import { eventId as EVENT, fixed, observationHints, observe, observedTime, resourceId as ID } from './read-observation.mjs';
+import { projectAllowed } from './identities.mjs';
+import { loadPosition, positionKey, savePosition } from './read-positions.mjs';
+import { eventId as EVENT, fixed, observationHints, observe, observedTime, resourceId as ID, threadStates } from './read-observation.mjs';
 
 export const eventPosition = value => typeof value === 'string' && EVENT.test(value);
 export const threadFields = {
@@ -11,23 +11,49 @@ export const threadFields = {
 };
 
 // The transcript and stream omit the project. Resolve it at both ends, including for unrestricted profiles.
-export function observeThread(fn) {
-  return observe(async (env, args, read, access) => {
-    const { threadId, projectId } = args;
-    if (projectId && !projectAllowed(env, projectId)) fixed('project_not_permitted');
-    const path = '/threads/' + threadId;
-    const thread = await read(path);
-    if (thread?.id !== threadId || !projectAllowed(env, thread.projectId) || (projectId && projectId !== thread.projectId))
-      fixed('project_not_permitted');
-    const result = await fn(env, args, read, { ...access, path, thread });
-    const final = await read(path);
-    if (final?.id !== threadId || final.projectId !== thread.projectId || !projectAllowed(env, final.projectId)) fixed('project_not_permitted');
-    return { threadId, projectId: thread.projectId, ...result };
-  }, 25000);
+async function checkedThread(env, args, read, access, fn) {
+  const { threadId, projectId } = args;
+  if (projectId && !projectAllowed(env, projectId)) fixed('project_not_permitted');
+  const path = '/threads/' + threadId;
+  const thread = await read(path);
+  if (thread?.id !== threadId || !projectAllowed(env, thread.projectId) || (projectId && projectId !== thread.projectId))
+    fixed('project_not_permitted');
+  const { save, ...result } = await fn(env, args, read, { ...access, path, thread });
+  const final = await read(path);
+  if (final?.id !== threadId || final.projectId !== thread.projectId || !projectAllowed(env, final.projectId)) fixed('project_not_permitted');
+  if (result.source === 'transcript') result.status = threadStates.has(final.status) ? final.status : null;
+  if (save) result.positionStorage = await save(access.live);
+  return { threadId, projectId: thread.projectId, ...result };
 }
 
-// A warm Worker remembers only the incoming cursor of the oldest page needed for the next read.
-// A cold Worker walks the history again. No transcript, grant ID or API key goes into this map.
+export function observeThread(fn) {
+  return observe((env, args, read, access) => checkedThread(env, args, read, access, fn), 25000);
+}
+
+export function latestForReview(env, args, read, access) {
+  return checkedThread(env, args, read, access, recent);
+}
+
+function shellDuration(page) {
+  for (const row of page.items) {
+    if (row.source !== 'tool' || !Array.isArray(row.calls)) continue;
+    let durationMs = null;
+    for (const call of row.calls) {
+      if (call?.tool === 'bash' && Number.isFinite(call.durationMs) && call.durationMs >= 0) {
+        durationMs = Math.max(durationMs ?? 0, call.durationMs);
+      }
+    }
+    if (durationMs !== null) return durationMs;
+  }
+  return null;
+}
+
+export function firstShellGroup(env, args, read, access) {
+  return checkedThread(env, args, read, access, async (_env, _args, get, { path }) =>
+    ({ durationMs: shellDuration(await readMessagePage(get, path, {})) }));
+}
+
+// Installations without persistent positions can reuse a cursor on a warm Worker.
 const bookmarks = new Map(), MAX_KEYS = 256, TTL = 10 * 60_000;
 function remember(key, after) {
   bookmarks.delete(key);
@@ -43,6 +69,14 @@ function checkMessage(row) {
   return row;
 }
 
+export async function readMessagePage(read, path, position) {
+  const page = await read(path + '/messages', { limit: 50, ...position });
+  if (!Array.isArray(page?.items) || !(page.cursor === null || eventPosition(page.cursor)) ||
+      !(page.beforeCursor === null || eventPosition(page.beforeCursor))) fixed('unverifiable_answer');
+  for (const row of page.items) checkMessage(row);
+  return page;
+}
+
 export function messageSummary(row, size) {
   return summarize(checkMessage(row), size);
 }
@@ -52,20 +86,35 @@ function summarize(row, size) {
   return { id: row.id, source: row.source, createdAt, text: row.text.slice(0, size), truncated: row.text.length > size };
 }
 
-async function recent(env, args, read, { grant, thread, path, deadline }) {
+async function recent(env, args, read, { grant, thread, path, deadline, shellTimes }) {
   const { mode = 'latest_reply', maxPages = 16, refresh = false } = args;
   if ((mode === 'latest_reply' && args.limit !== undefined) || (refresh && args.after)) fixed('invalid_arguments');
   const limit = mode === 'latest_reply' ? 1 : args.limit ?? 10;
-  const key = await sha256hex(canonical([grant, identityId(env), env.CAPY_API_KEY, env.ACTOR_ID, env.CAPY_PROJECT_IDS,
-    thread.projectId, thread.id, mode, limit]));
-  const saved = bookmarks.get(key);
-  if (refresh || saved?.expires <= Date.now()) bookmarks.delete(key);
-  const bookmarkUsed = !refresh && !args.after && saved?.expires > Date.now();
-  const start = args.after ?? (bookmarkUsed ? saved.after : null);
+  const started = Date.now();
+  const key = await positionKey(env, grant, 'messages', thread.projectId, thread.id, mode, limit);
+  const durable = env.CAPY_CATCH_UP_ENABLED === 'true';
+  const lookup = !refresh && !args.after;
+  const saved = durable && lookup ? await loadPosition(env.DB, key, started) : null;
+  const local = durable ? null : bookmarks.get(key);
+  const anchor = durable ? saved?.value : local?.expires > started ? local.after : null;
+  const bookmarkUsed = lookup && eventPosition(anchor);
+  const start = args.after ?? (bookmarkUsed ? anchor : null);
+  const record = position => async live => {
+    if (!durable) {
+      await live();
+      remember(key, position);
+      return 'memory';
+    }
+    if (saved?.available === false) return 'unavailable';
+    if (saved?.value === position) return 'd1';
+    await live();
+    const ok = await savePosition(env.DB, key, position, started, 7 * 86400000);
+    return ok ? 'd1' : 'unavailable';
+  };
   const seen = new Set(), window = [];
   let pagesRead = 0, after = start, before = null, backward = false;
   const response = (state, nextCursor = null, items = []) => ({ state, mode, pagesRead, bookmarkUsed, items, nextCursor });
-  const stale = () => { bookmarks.delete(key); return response('refresh_required'); };
+  const stale = () => ({ ...response('refresh_required'), ...(!args.after && { save: record(null) }) });
 
   while (pagesRead < maxPages && Date.now() < deadline - 2500) {
     const position = backward ? before : after;
@@ -74,21 +123,19 @@ async function recent(env, args, read, { grant, thread, path, deadline }) {
     seen.add(step);
     let page;
     try {
-      page = await read(path + '/messages', { limit: 50, ...(backward ? { before } : { after }) });
+      page = await readMessagePage(read, path, backward ? { before } : { after });
     } catch (e) {
       if (e instanceof CapyError && position && [400,422].includes(e.status)) return stale();
       throw e;
     }
     pagesRead++;
-    if (!Array.isArray(page?.items) || !(page.cursor === null || eventPosition(page.cursor)) ||
-        !(page.beforeCursor === null || eventPosition(page.beforeCursor))) fixed('unverifiable_answer');
+    if (pagesRead === 1 && !start) shellTimes?.set(thread.id, shellDuration(page));
     if (backward && page.beforeCursor && seen.has('before:' + page.beforeCursor)) return response('unsettled');
     if (pagesRead === 1 || backward) before = page.beforeCursor;
     // Groups can exceed the nominal page size. Keep only the requested tail, in Capy's order.
     const rows = [];
-    for (let i = page.items.length - 1; i >= 0; i--) {
-      const item = checkMessage(page.items[i]);
-      if (rows.length >= limit) continue;
+    for (let i = page.items.length - 1; i >= 0 && rows.length < limit; i--) {
+      const item = page.items[i];
       if (mode === 'latest_reply' && (item.source !== 'assistant' || !item.text.trim())) continue;
       rows.push({ row: summarize(item, mode === 'latest_reply' ? 8000 : 1600), after });
     }
@@ -106,11 +153,11 @@ async function recent(env, args, read, { grant, thread, path, deadline }) {
       if (!backward) return stale();
     }
     // A supplied position and a backward cursor are not forward bookmarks.
-    const anchor = window[0]?.after;
-    remember(key, backward || anchor === args.after ? null : anchor);
+    const next = backward ? null : window[0]?.after ?? null;
     // A continuation can reopen the final page on a different Worker. It can
     // replay rows. It is never inferred from the id of a rendered message.
-    return { ...response('complete', null, window.map(entry => entry.row)), lastPageAfter: after };
+    return { ...response('complete', null, window.map(entry => entry.row)), lastPageAfter: after,
+      ...((!args.after || (next && next !== args.after)) && { save: record(next) }) };
   }
   return response('incomplete', backward ? null : after);
 }

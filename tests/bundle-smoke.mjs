@@ -68,9 +68,13 @@ test('compiled Worker handles OAuth, ChatGPT JSON, Claude SSE and an idle schedu
     const added = ['bridge_attention_inbox', 'bridge_recent_messages', 'bridge_thread_progress', 'bridge_work_preflight',
       'capy_docks_list', 'bridge_workload_estimate'];
     assert.ok(added.every(tool => !tools.includes(tool)));
-    Object.assign(env, { CAPY_WORK_OVERVIEW_ENABLED: 'true', CAPY_DOCK_READS_ENABLED: 'true', RESOURCE_PLANNING_ENABLED: 'true' });
+    Object.assign(env, { CAPY_WORK_OVERVIEW_ENABLED: 'true', CAPY_DOCK_READS_ENABLED: 'true', RESOURCE_PLANNING_ENABLED: 'true',
+      CAPY_CATCH_UP_ENABLED: 'true' });
     const projectId = 'project_example', threadId = 'jam_test', after = 'page_00000000001';
-    const message = { id: 'reply', source: 'assistant', text: 'Recorded' };
+    const message = { id: 'reply', source: 'assistant', text: 'Recorded', createdAt: new Date().toISOString() };
+    const captain = { id: 'cap1', projectId, status: 'idle', needsYou: false, owed: true,
+      crewNeedsYou: 0, crewCount: 0, lastActivityAt: message.createdAt };
+    const thread = { id: threadId, projectId, status: 'idle', needsYou: false, owed: false, lastActivityAt: message.createdAt };
     const paths = [];
     t.mock.method(globalThis, 'fetch', async (address, init) => {
       const url = new URL(address);
@@ -79,12 +83,15 @@ test('compiled Worker handles OAuth, ChatGPT JSON, Claude SSE and an idle schedu
       assert.equal(init.redirect, 'manual');
       paths.push(url.pathname);
       switch (url.pathname.slice('/api/v1'.length)) {
-        case '/captains': return Response.json({ items: [{ id: 'cap1', projectId, status: 'idle',
-          needsYou: false, owed: true, crewNeedsYou: 0 }], cursor: null });
-        case '/threads/jam_test': return Response.json({ id: threadId, projectId });
+        case '/captains': return Response.json({ items: [captain], cursor: null });
+        case '/projects': return Response.json({ items: [{id:projectId, name:'Example'}] });
+        case '/threads': return Response.json({ items: [captain,thread], cursor: null });
+        case '/threads/jam_test': return Response.json(thread);
         case '/threads/jam_test/messages': return Response.json(url.searchParams.get('after') === after
           ? { items: [message], cursor: null, beforeCursor: after } : { items: [], cursor: after, beforeCursor: null });
-        case '/threads/jam_test/stream': return new Response(
+        case '/threads/jam_test/stream': return url.searchParams.get('after') === 'old_00000000001'
+          ? new Response('event: status\ndata: invalid\n\n',{headers:{'content-type':'text/event-stream'}})
+          : new Response(
           'event: status\ndata: {"threadId":"jam_test","status":"idle"}\n\n' +
           'id: page_00000000002\nevent: transcript\ndata: ' + JSON.stringify(message) + '\n\nevent: done\ndata: {}\n\n',
           { headers: { 'content-type': 'text/event-stream' } });
@@ -105,6 +112,7 @@ test('compiled Worker handles OAuth, ChatGPT JSON, Claude SSE and an idle schedu
       assert.equal(first.pagesRead, 2);
       const again = await call('bridge_recent_messages', { threadId, projectId });
       assert.equal(again.pagesRead, 1);
+      assert.equal(again.positionStorage, 'd1');
       assert.deepEqual(again.items, first.items);
       const progress = await call('bridge_thread_progress', { threadId, after: again.lastPageAfter });
       assert.equal(progress.state, 'done');
@@ -113,11 +121,30 @@ test('compiled Worker handles OAuth, ChatGPT JSON, Claude SSE and an idle schedu
         workload: { machine_size: 'bigguy', machine_count: 1, awake_minutes_per_machine: 60 } });
       assert.equal(preflight.cloud.machineMinutes, 1984);
       assert.equal(preflight.paidBy, 'connected_subscription');
+      assert.match(preflight.defaultBilling.warning,/unconfirmed/);
       assert.equal(preflight.spendingAuthorized, false);
       assert.deepEqual(await call('capy_docks_list'), { docks: [] });
+      const snapshot = await call('bridge_thread_progress', { threadId, after:'old_00000000001' });
+      assert.equal(snapshot.state,'snapshot');
+      assert.equal(snapshot.latestReply.id,'reply');
+      assert.equal(snapshot.taskOutcome,'not_verified');
+      const check = () => call('bridge_attention_inbox', {includeAllCrews:true,includeEvidence:true});
+      const report = await check();
+      assert.equal(report.complete,true);
+      assert.equal(report.catchUp.window.basis,'first_week');
+      assert.equal(report.catchUp.checkpoint,'saved');
+      assert.equal(report.catchUp.evidence.replies[0].messageId,'reply');
+      assert.equal(report.items[0].id,'cap1');
+      captain.owed=false;
+      captain.status='waiting';
+      const updated=await check();
+      assert.equal(updated.catchUp.window.basis,'last_complete_check');
+      assert.deepEqual(updated.items,[]);
+      captain.owed=true;
+      captain.status='idle';
     }
-    assert.equal(paths.filter(path => path.endsWith('/messages')).length, 6);
-    assert.equal(paths.filter(path => path.endsWith('/stream')).length, 2);
+    assert.equal(paths.filter(path => path.endsWith('/messages')).length, 14);
+    assert.equal(paths.filter(path => path.endsWith('/stream')).length, 4);
   });
 
   // build.mjs leaves Zod's other languages out. If a Zod or SDK update brings them back by another import, or that

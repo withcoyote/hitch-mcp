@@ -17,8 +17,10 @@ Reconcile what was asked for with what the records show now, and tell the user w
 
 ## Steps
 
-1. **Scope.** Confirm the project, and the captain, issues or threads to check. If the user said "everything", list the projects the connector can reach and ask which.
+1. **Scope.** Stay within the requested project. For "What needs me?" across Capy, check all projects this connection can see. Ask only if the intended project is ambiguous.
 2. **Read the current state once.** Use the listed issue, thread, message, captain and digest read tools. One pass per item. This runs when the user asks; it does not wake anything, and it must not loop or wait for change.
+   - For "What needs me?", use `bridge_attention_inbox` with `includeAllCrews: true`. Omit `limit` and `cursor`. Add `includeEvidence: true` when listed and the user wants the full recap. Use `projectId` for one project. For a replay, pass `since` in UTC. Never use an unread flag as the start of the recap.
+   - Lead with current questions and failures. Report quiet running work as a possible delay. Review changed idle threads separately. Check `reviewOmitted` and use the original start time to drill into busy projects. If coverage is incomplete, name the gap. If needed, check the latest committed replies separately. Report spending and timing signals with their period and sample size. Do not infer the cause.
    - For a scoped request check, prefer `bridge_attention_inbox` when listed. Inspect its coverage, continuation and unresolved Captains. Waiting or unread alone does not prove a user decision is needed.
    - For the latest reply, use `bridge_recent_messages` when listed. Check completeness and truncation. Treat replayed records and progress updates as evidence of activity only.
 3. **Reconcile.** For each piece of work, compare the request with the latest record:

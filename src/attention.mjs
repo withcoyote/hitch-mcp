@@ -5,12 +5,12 @@ import { fixed, observationHints, observe, resourceId as ID, threadStates } from
 const CURSOR = /^\d{1,15}:[^\r\n]+$/;
 const QUESTIONS = new Set(['conversation', 'environment', 'mcp', 'credits', 'desktop', 'feedback', 'terminal']);
 const count = v => Number.isSafeInteger(v) && v >= 0;
-const valid = v => typeof v === 'string' && ID.test(v);
+export const validResourceId = v => typeof v === 'string' && ID.test(v);
 const CREWS = 8, ITEMS = 100;
-const unknown = row => typeof row.needsYou !== 'boolean' || typeof row.owed !== 'boolean' ||
+export const missingSignals = row => typeof row.needsYou !== 'boolean' || typeof row.owed !== 'boolean' ||
   !threadStates.has(row.status) || (row.ask != null && !QUESTIONS.has(row.ask?.kind));
 
-function entry(row, parent) {
+export function attentionEntry(row, parent) {
   const { id, projectId, status, needsYou, owed, ask } = row;
   if (!needsYou && !owed && !ask && status !== 'failed') return null;
   const title = parent ? row.title : row.name;
@@ -29,11 +29,11 @@ async function roster(captain, read) {
     if (error instanceof CapyError && [403, 404].includes(error.status)) return { rows: [], issue: 'roster_unavailable' };
     throw error;
   }
-  if (!Array.isArray(items) || items.some(row => !valid(row?.id) || row.projectId !== captain.projectId ||
+  if (!Array.isArray(items) || items.some(row => !validResourceId(row?.id) || row.projectId !== captain.projectId ||
       (row.captain && row.captain.jamId !== captain.id)) || new Set(items.map(row => row.id)).size !== items.length)
     return { rows: [], issue: 'unverified_roster' };
   const rows = items.filter(row => !row.archived && row.status !== 'archived');
-  const mismatch = rows.some(unknown) || (count(captain.crewCount) && captain.crewCount !== rows.length) ||
+  const mismatch = rows.some(missingSignals) || (count(captain.crewCount) && captain.crewCount !== rows.length) ||
     (count(captain.crewNeedsYou) && captain.crewNeedsYou !== rows.filter(row => row.needsYou).length);
   return { rows, issue: mismatch ? 'roster_changed_or_incomplete' : null };
 }
@@ -44,7 +44,7 @@ async function inbox(env, { projectId, captainId, cursor, limit = 50, includeAll
   const page = captainId ? { items: [await read('/captains/' + captainId)], cursor: null }
     : await read('/captains', { limit, cursor });
   if (!Array.isArray(page?.items) || page.items.length > limit ||
-      page.items.some(row => !valid(row?.id) || (row.projectId !== null && !valid(row.projectId))) ||
+      page.items.some(row => !validResourceId(row?.id) || (row.projectId !== null && !validResourceId(row.projectId))) ||
       !(page.cursor === null || (typeof page.cursor === 'string' && page.cursor.length <= 2048 &&
         CURSOR.test(page.cursor) && page.cursor !== cursor))) fixed('unverifiable_answer');
   const captains = filterProjectRows(env, page.items, row => row?.projectId)
@@ -54,9 +54,9 @@ async function inbox(env, { projectId, captainId, cursor, limit = 50, includeAll
   const all = Boolean(captainId || includeAllCrews), items = [], unresolved = [], selected = [];
   const flag = (captain, reason) => unresolved.push({ captainId: captain.id, reason });
   for (const captain of captains) {
-    const item = entry(captain);
+    const item = attentionEntry(captain);
     if (item) items.push(item);
-    if (unknown(captain) || !count(captain.crewNeedsYou)) flag(captain, 'missing_flags');
+    if (missingSignals(captain) || !count(captain.crewNeedsYou)) flag(captain, 'missing_flags');
     if (all || captain.crewNeedsYou !== 0) selected.push(captain);
   }
   // Check flagged crews first. Limit both concurrent reads and total calls.
@@ -70,7 +70,7 @@ async function inbox(env, { projectId, captainId, cursor, limit = 50, includeAll
       const captain = group[i];
       if (issue) flag(captain, issue);
       for (const row of rows) {
-        const item = entry(row, captain.id);
+        const item = attentionEntry(row, captain.id);
         if (!item) continue;
         if (items.length === ITEMS) { flag(captain, 'item_budget'); break; }
         items.push(item);

@@ -166,15 +166,32 @@ const isModel = model => typeof model?.id === 'string' && typeof model.name === 
   && Array.isArray(model.reasoningModes) && model.reasoningModes.every(mode => typeof mode === 'string' && mode.length <= 64)
   && MODEL_FLAGS.every(flag => typeof model[flag] === 'boolean');
 const modelRows = data => Array.isArray(data?.items) && data.items.every(isModel) ? data.items : null;
+const payerWarnings = {
+  capy_credits: 'This model uses Capy credits.',
+  organization_key: 'This model uses an organization key.',
+  member_key: 'This model uses a member key.',
+  unknown: 'Model billing is unconfirmed. Check the payer in Capy before starting work.',
+};
+export function billingFor(entry, payerMatches = null) {
+  const paidBy = entry?.paidBy ?? 'unknown';
+  const warnings = [payerWarnings[paidBy], payerMatches === false && 'The route differs from the requested payer.'];
+  return { paidBy, subscriptionCoverage: paidBy === 'connected_subscription' ? 'reported'
+    : paidBy === 'unknown' ? 'unknown' : 'different_payer', warning: warnings.filter(Boolean).join(' ') || null };
+}
 export function modelCatalog(data, env) {
   const rows = modelRows(data);
   if (!rows) return null;
   const source = data.default?.source;
-  return { items: rows.map(({ id, name, route, reasoningModes, fast, pro, ultrafast, flex }) =>
+  const catalog = { items: rows.map(({ id, name, route, reasoningModes, fast, pro, ultrafast, flex }) =>
     ({ id, name, paidBy: Object.hasOwn(PAID_BY, route) ? PAID_BY[route] : 'unknown', reasoningModes: reasoningModes.filter(mode => REASONING_MODES.includes(mode)), modes: { fast, pro, ultrafast,
       ...(env?.CAPY_WORK_OVERVIEW_ENABLED === 'true' && typeof flex === 'boolean' ? { flex } : {}) } })),
   default: typeof data.default?.modelId === 'string'
     ? { modelId: data.default.modelId, source: DEFAULT_SOURCES.includes(source) ? source : null } : null };
+  if (env?.CAPY_WORK_OVERVIEW_ENABLED === 'true') {
+    const matches = catalog.items.filter(item => item.id === catalog.default?.modelId);
+    catalog.defaultBilling = billingFor(matches.length === 1 ? matches[0] : null);
+  }
+  return catalog;
 }
 // Set by the gateway on the run context once it has checked the requested model itself.
 export const MODEL_CHECKED = Symbol('model checked');

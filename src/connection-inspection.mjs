@@ -1,6 +1,6 @@
 // Observations are not permission to act. Use only the authenticated catalog and
 // the exact project; never select a model, request credentials or start work here.
-import { modelCatalog, REASONING_MODES, threadChoiceEnabled } from './capytools.mjs';
+import { billingFor, modelCatalog, REASONING_MODES, threadChoiceEnabled } from './capytools.mjs';
 import { projectAllowed } from './identities.mjs';
 import { fixed, observationHints as annotations, observe, resourceId as ID } from './read-observation.mjs';
 
@@ -32,11 +32,15 @@ export async function readiness(env, args, read) {
   if (!catalog) fixed('unverifiable_answer');
   const rows = catalog.items.filter(row => row.id === args.modelId);
   const entry = rows.length === 1 ? rows[0] : null;
+  const payerMatches = args.requiredPayer && entry && entry.paidBy !== 'unknown' ? entry.paidBy === args.requiredPayer : null;
+  const billing = billingFor(entry, payerMatches);
   return { projectId:args.projectId, projectReadable:true, modelId:args.modelId,
     catalogEvidence:entry ? 'listed_for_connection' : rows.length ? 'ambiguous' : 'not_listed_for_connection',
-    paidBy:entry?.paidBy ?? 'unknown',
-    ...(env.CAPY_WORK_OVERVIEW_ENABLED === 'true' ? { flexSupported:entry?.modes.flex ?? null, flexSelectable:false } : {}),
-    payerMatches:args.requiredPayer && entry && entry.paidBy !== 'unknown' ? entry.paidBy === args.requiredPayer : null,
+    paidBy:billing.paidBy,
+    ...(env.CAPY_WORK_OVERVIEW_ENABLED === 'true' ? { flexSupported:entry?.modes.flex ?? null, flexSelectable:false,
+      subscriptionCoverage:billing.subscriptionCoverage, billingWarning:billing.warning,
+      defaultModelId:catalog.default?.modelId ?? null, defaultBilling:catalog.defaultBilling } : {}),
+    payerMatches,
     reasoningModeSupported:args.reasoningMode && entry && REASONING_MODES.includes(args.reasoningMode) ? entry.reasoningModes.includes(args.reasoningMode) : null,
     newThreadChoiceExposed:threadChoiceEnabled(env), existingThreadChoiceExposed:false,
     projectExecutionEligibility:'not_verified', spendingAuthorized:false, workStarted:false };

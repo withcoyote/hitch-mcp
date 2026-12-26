@@ -315,3 +315,7 @@ CREATE TABLE IF NOT EXISTS ownership_creations (
 CREATE UNIQUE INDEX IF NOT EXISTS ownership_one_unbound_creation ON ownership_creations(namespace, project_id)
   WHERE state IN ('admitted','dispatched','uncertain');
 CREATE INDEX IF NOT EXISTS ownership_creations_owner ON ownership_creations(namespace, identity_id, grant_id, worker_id, created_at);
+
+CREATE TABLE IF NOT EXISTS hitch_read_positions (
+  key_hash TEXT PRIMARY KEY, position TEXT NOT NULL, written_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS hitch_read_positions_expiry ON hitch_read_positions(expires_at);

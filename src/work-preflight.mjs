@@ -79,7 +79,7 @@ async function preflight(env, { workload, dock, ...model }, read, context) {
 
 export function workPreflight(env, planner) {
   return { name: 'bridge_work_preflight', annotations: observationHints,
-    description: 'Check an exact project, model and payer. Where enabled add one cloud workload for estimated machine minutes, peak RAM and fleet allowance, or one organization Dock or pool for availability by source. No spending approval, selection, reservation, launch or fallback. Unknown quota and charges stay null.',
+    description: 'Before a handoff check the exact project, model and payer. Surface billingWarning and check defaultBilling if the model is omitted. Only a reported subscription route is evidence of coverage. Optional machine or Dock checks do not authorize spending. Quota and actual charges remain unknown.',
     inputSchema: { ...modelInput, properties: { ...modelInput.properties,
       ...(planner ? { workload: planner.inputSchema } : {}),
       ...(offered(env, 'capy_docks_list') ? { dock: dockInput } : {}) } },

@@ -2,6 +2,10 @@
 
 ## Under review
 
+- Ask "What needs me?" after working in Capy. Check current requests and failures across visible projects. Replay activity since the last complete check or a supplied UTC time.
+- Recover a broken progress stream from committed messages. Save scoped page positions across Worker restarts when catch-up is on.
+- Flag uncertain subscription coverage and show the default model's billing route separately.
+
 - Find requests, replies owed and failures across a permitted Captain page. Check flagged crews first.
 - Read the latest reply or a recent transcript window. Follow a single run with bounded progress and resume from the last committed event.
 - Check model payer, machine minutes, concurrent RAM and any reported allowance before a handoff. Hyper and Big Guy are included in the planner.

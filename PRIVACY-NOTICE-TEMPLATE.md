@@ -28,7 +28,7 @@ This template is not legal advice. You are responsible for a notice that fits yo
 
 [Delete only the notifications item if notifications are off, which is the default. Keep the thread-watch item: it applies either way.]
 
-**Optional recent messages and progress.** If enabled, the connector can reuse a message page position in temporary memory for up to ten minutes after a read. It keeps no copy of the message text in that cache or database. It can send progress labels and the latest recorded reply to the client that requested them. These tools create no background subscription.
+**Optional recent messages and progress.** The connector can remember a message page position in memory for ten minutes. With catch-up enabled, D1 stores a page position for up to seven days and the time of the last complete check for up to 31 days. Later saves remove expired entries in batches. Each key is specific to the approved connection and scope. These records contain no message text. The connector can send progress labels, recorded replies, timing samples and reported usage to the client that requested them. These reads create no background subscription.
 
 **What it logs.** Cloudflare's Worker logs can include the tool name, its success or a fixed error label, the MCP method category, response type and status codes. Background steps can also record the connection profile's label, counts, notification identifiers and delivery state. The connector excludes MCP request and response identifiers, arguments, results, tokens and keys from its logs. Cloudflare may record its own platform logs, such as addresses and request metadata, under its terms. [State your log retention and whether you use Logpush or tail consumers.]
 

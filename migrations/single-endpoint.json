@@ -11,7 +11,8 @@
     "migrations/0006-bridge-posts.sql",
     "migrations/0007-gateway-log.sql",
     "migrations/0008-client-used.sql",
-    "migrations/0009-file-scopes.sql"
+    "migrations/0009-file-scopes.sql",
+    "migrations/0010-read-positions.sql"
   ],
   "paths_relative_to": ".",
   "requires": [

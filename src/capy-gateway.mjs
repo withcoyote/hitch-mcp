@@ -42,7 +42,9 @@ export function guardedCapyTools(env, tools) {
     const inputSchema = fenced || creates ? { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, bridge_owner: creates ? creationProofSchema : ownershipProofSchema },
       required: [...tool.inputSchema.required ?? [], 'bridge_owner'] } : tool.inputSchema;
     return { ...tool, inputSchema,
-      description: tool.description + (fenced ? ' Requires an explicit resource claim and its current bridge_owner proof; seeing a task does not authorize taking it over.'
+      description: tool.description + (env.CAPY_WORK_OVERVIEW_ENABLED === 'true' && ['threads.create','messages.send','messages.sendNow'].includes(op)
+        ? ' Check bridge_work_preflight first. Warn before spending if subscription coverage is uncertain or another payer is listed.' : '')
+        + (fenced ? ' Requires an explicit resource claim and its current bridge_owner proof; seeing a task does not authorize taking it over.'
         : creates ? ' Requires bridge_owner enrollment and a unique request_id. The new work is atomically assigned to that worker. An uncertain create is never automatically retried.' : ''),
       run: async (e, args, grant, context) => {
         try {

@@ -95,6 +95,27 @@ The assistant can ask `capy_issues_list` for `order: "updated"` and `direction: 
 
 Use [capy-agent-evals](../skills/capy-agent-evals/SKILL.md) for bounded sampling and an explicit rubric, and [capy-learning-loop](../skills/capy-learning-loop/SKILL.md) for reviewed, reversible improvements. A task marked done is not necessarily successful. A historical review is not a causal model comparison. New work and writes still require explicit approval.
 
+## What needs me?
+
+> What needs me across Capy? I worked in Capy directly for a few days. Show decisions first, then quiet work, reported results and any unusual charges or slow starts.
+
+Use `bridge_attention_inbox` with these inputs when the connection lists both fields.
+
+```json
+{ "includeAllCrews": true, "includeEvidence": true }
+```
+
+Hitch reads the current threads in each visible project, including work started outside Hitch. An outstanding question stays on the list even if it is old or already read. When Capy clears a request, it drops off the decision list. Reading a thread never marks it handled here.
+
+The first recap covers seven days. Later checks start five minutes before the previous complete check to cover activity that arrived during the scan. The saved time is separate for each connection and project filter. A new connection starts fresh. Pass `since` as a UTC timestamp within the past 31 days to replay a period without changing the saved time. For example, to check one busy project again, pass its `projectId` and the prior report's `catchUp.window.since`.
+
+- Read `items` for current requests and failures. A working thread with no activity for 30 minutes appears under `silent`. It may still be running.
+- Review the project counts, `reviewOmitted` and `unresolved`. An incomplete check leaves the previous time in place. Use a project filter or the thread list to see the rest.
+- An idle thread is a candidate for review. The evidence option samples recorded replies and shell timings. Open the underlying result before calling the work complete.
+- The spending comparison uses billed dollars for two equal periods in the connection's usage scope. It flags new charges after a zero period or a doubling. The latest figures can change. A project filter skips the comparison.
+
+Omit `includeEvidence` for a metadata check with no transcript reads. Omit both inputs for a quick check of Captain flags. Hitch never marks a Capy thread read, sends a message or starts a job as part of this workflow.
+
 ## Optional read tools
 
 Check the connection’s tool list first. Use project and thread IDs from the active connection. The IDs below are examples.
@@ -103,8 +124,8 @@ Check the connection’s tool list first. Use project and thread IDs from the ac
 |---|---|
 | Who needs an answer? | Call `bridge_attention_inbox` with a project ID. It checks Captain requests, replies owed and failures, then looks at crews with positive or missing request counts. Waiting or unread alone does not require an answer. For unflagged crew failures use `includeAllCrews: true`. Check every page and unresolved Captain before reporting coverage. |
 | What did the agent say last? | Call `bridge_recent_messages` with `threadId`. It returns the latest nonblank assistant reply. Set `mode: "recent"` and `limit: 10` for the last ten records, oldest first. Only `state: "complete"` reached the end. The text may be shortened. A progress note can be the latest reply. |
-| Is this run still going? | Call `bridge_thread_progress` with `threadId` and `after` from the original send receipt or the last returned `lastEventId`. Leave provisional text out of your answer. A closed run can still have failed. Verify the requested output separately. |
-| What would a run use? | Call `bridge_work_preflight` with the exact project and model. Compare the reported payer with the requested payer. Choose either a cloud workload or a Dock check if the tool lists that input. Neither will launch work. |
+| Is this run still going? | Pass the original receipt or a stream cursor to `bridge_thread_progress`. A `snapshot` comes from committed records after that position. A stream that closed can still have failed. Check the result separately. |
+| What would a run use? | Call `bridge_work_preflight` with the project and model. Check `billingWarning` and the separate `defaultBilling` if you plan to omit the model. A connected route does not tell you how much subscription quota remains. Check a cloud workload or a Dock separately. |
 
 For example, check a proposed model and two Medium machines with one sleep each.
 

@@ -155,3 +155,52 @@ test('unexpected cursor and scope arguments make no transcript request',async t=
     assert.ok((await latest(options)).error);
   assert.deepEqual(reads,[]);
 });
+
+test('a fresh Worker can reuse a position across days, but never an answer or a different grant', async t=>{
+  const { env, client, latest, pages, reads } = await setup(t);
+  env.CAPY_CATCH_UP_ENABLED='true';
+  const first=await latest();
+  assert.equal(first.positionStorage,'d1');
+  const {recentMessages}=await import('../src/thread-reads.mjs?new-isolate');
+  const {resolveIdentityEnvironment}=await import('../src/identities.mjs');
+  const cold=async c=>(await recentMessages.run(await resolveIdentityEnvironment(env,c.grant),{threadId},c.grant)).structuredContent;
+  pages.set(B,page([message('new','fresh result')]));
+  const again=await cold(client);
+  assert.equal(again.items[0].text,'fresh result');
+  assert.equal(again.bookmarkUsed,true);
+  assert.equal(again.pagesRead,1);
+  assert.equal(reads.at(-1),B);
+  const stored=env.DB.raw.prepare('SELECT * FROM hitch_read_positions').all();
+  assert.equal(stored.length,1);
+  assert.equal(stored[0].position,B);
+  assert.ok(stored[0].expires_at >= Date.now()+6*86400000);
+  for(const secret of [client.grant,client.resolved.CAPY_API_KEY,threadId,HARBOR,'fresh result','private'])
+    assert.equal(JSON.stringify(stored).includes(secret),false);
+  assert.equal((await cold(await connection(env,'kiwi_crew'))).bookmarkUsed,false);
+  env.DB.raw.exec('UPDATE hitch_read_positions SET expires_at = 1');
+  assert.equal((await cold(client)).bookmarkUsed,false);
+  assert.equal((await latest({refresh:true})).bookmarkUsed,false);
+});
+
+test('durable bookmarks are discarded on a rejected cursor, and storage failure does not hide a current read',async t=>{
+  const { env, latest, pages }=await setup(t);
+  env.CAPY_CATCH_UP_ENABLED='true';
+  await latest();
+  pages.set(B,()=>new Response(null,{status:400}));
+  assert.equal((await latest()).state,'refresh_required');
+  pages.set(B,page([message('after','new page')]));
+  assert.equal((await latest()).bookmarkUsed,false);
+  env.DB.raw.exec('DROP TABLE hitch_read_positions');
+  const recovered=await latest();
+  assert.equal(recovered.positionStorage,'unavailable');
+  assert.equal(recovered.bookmarkUsed,false);
+  assert.equal(recovered.items[0].text,'new page');
+});
+
+test('an authorization change before the final check does not save a new cursor',async t=>{
+  const { env, input, latest, pages }=await setup(t);
+  env.CAPY_CATCH_UP_ENABLED='true';
+  pages.set(B,()=>{input.projectId=LAGOON;return Response.json(page([message('id','private')]));});
+  assert.equal((await latest()).error.code,'project_not_permitted');
+  assert.equal(env.DB.raw.prepare('SELECT COUNT(*) AS n FROM hitch_read_positions').get().n,0);
+});

@@ -1,6 +1,6 @@
 import { capyResponse, CapyError } from './capy.mjs';
 import { fixed, observationHints, threadStates } from './read-observation.mjs';
-import { eventPosition, messageSummary, observeThread, threadFields } from './thread-reads.mjs';
+import { eventPosition, messageSummary, observeThread, readMessagePage, threadFields } from './thread-reads.mjs';
 
 const MAX_FRAME = 256_000, MAX_BYTES = 1_000_000, MAX_EVENTS = 256;
 const KNOWN = new Set(['status', 'assistant', 'tool_call', 'turn', 'run', 'transcript', 'done', 'error']);
@@ -52,7 +52,7 @@ async function* frames(reader, signal) {
   }
 }
 
-async function follow(env, args, read, { path, live, deadline, context }) {
+async function streamRun(env, args, { path, live, deadline, context }) {
   const { after, fromStart = false, waitMs = 8000 } = args;
   if (Boolean(after) === fromStart) fixed('invalid_arguments');
   const out = { state: 'interrupted', status: null, lastEventId: after ?? null, committed: 0, toolsStarted: 0,
@@ -92,7 +92,8 @@ async function follow(env, args, read, { path, live, deadline, context }) {
       if (++events > MAX_EVENTS) { out.state = 'event_limit'; break; }
       if (!out.status && kind !== 'status') malformed();
       if (kind === 'status') {
-        if (data.threadId !== args.threadId || !threadStates.has(data.status)) malformed();
+        if (data.threadId !== args.threadId) fixed('stream_thread_mismatch');
+        if (!threadStates.has(data.status)) malformed();
         out.status = data.status;
         await notice('Thread ' + out.status);
       } else if (kind === 'transcript') {
@@ -133,9 +134,47 @@ async function follow(env, args, read, { path, live, deadline, context }) {
   return out;
 }
 
+// A page cursor can replay the last page. It never proves the run ended, and
+// a backward fill here could mistake an earlier run's answer for this one.
+async function snapshot(args, read, { path, deadline, context }, streamError) {
+  const out = { source: 'transcript', streamError, state: 'incomplete', lastEventId: args.after ?? null,
+    committed: 0, toolsStarted: null, latestReply: null, pagesRead: 0, retryAfterMs: 2000, taskOutcome: 'not_verified' };
+  const seen = new Set([out.lastEventId]);
+  let reply;
+  while (out.pagesRead < 4 && Date.now() < deadline - 2500) {
+    if (context?.signal?.aborted) fixed('request_cancelled');
+    const page = await readMessagePage(read, path, { after: out.lastEventId });
+    if (context?.signal?.aborted) fixed('request_cancelled');
+    out.pagesRead++;
+    if (page.cursor && seen.has(page.cursor)) return { ...out, state: 'unsettled' };
+    out.committed += page.items.length;
+    reply = page.items.findLast(row => row.source === 'assistant' && row.text.trim()) ?? reply;
+    if (page.cursor === null) {
+      return { ...out, state: 'snapshot', latestReply: reply ? messageSummary(reply, 8000) : null };
+    }
+    out.lastEventId = page.cursor;
+    seen.add(page.cursor);
+  }
+  return out;
+}
+
+const recoverable = new Set(['capy_response_unreadable','capy_response_too_large','capy_unreachable','capy_unavailable']);
+async function follow(env, args, read, access) {
+  let reason;
+  try {
+    const result = await streamRun(env, args, access);
+    if (!['interrupted','timeout'].includes(result.state) || result.committed || !threadStates.has(access.thread.status)) return result;
+    reason = 'stream_' + result.state;
+  } catch (error) {
+    if (!(error instanceof CapyError) || !recoverable.has(error.reason) || !threadStates.has(access.thread.status)) throw error;
+    reason = error.reason;
+  }
+  return snapshot(args, read, access, reason);
+}
+
 export const threadProgress = {
   name: 'bridge_thread_progress', annotations: observationHints,
-  description: 'Follow a single thread run via Capy events for up to 18 seconds. Pass after from a send receipt or lastEventId. lastPageAfter can replay a page. Explicit fromStart replays history. Resume interruptions with lastEventId. Only committed replies are returned. A done frame is not proof of task success.',
+  description: 'Follow one run up to 18 seconds from a send receipt or lastEventId. A broken stream can return a committed transcript snapshot. Resume incomplete reads with lastEventId. Replays can overlap. Explicit fromStart replays history. Verify the task outcome separately, even after done.',
   inputSchema: { type: 'object', additionalProperties: false, required: ['threadId'], properties: {
     ...threadFields, fromStart: { type: 'boolean' }, waitMs: { type: 'integer', minimum: 250, maximum: 18000 },
   } },
