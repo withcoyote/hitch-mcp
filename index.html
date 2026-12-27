@@ -1,0 +1,273 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;; style-src &#39;sha256-4qIBbfgpdk17nK/IvJJISymSImPxvX/VwNapbIerfHM=&#39;"><meta name="referrer" content="no-referrer">
+    <meta name="description" content="Try a weekly Capy report. See billed costs, blocked pull requests and slow tools across your projects.">
+    <title>What shipped in Capy this week? · Hitch</title><style>
+:root{
+  color-scheme:light;--ink:#182c2b;--muted:#526865;--accent:#06695c;--warn:#96451f;
+  --edge:#dbe4e1;--quiet:#f3f7f5;--paper:#fff;
+  font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+  color:var(--ink);background:var(--paper);font-variant-numeric:tabular-nums;
+  scrollbar-color:#829a95 var(--quiet);caret-color:var(--accent)
+}
+*{box-sizing:border-box}
+::selection{background:#d0ebe4;color:var(--ink)}
+body{width:min(1040px,90%);margin:auto;overflow-wrap:anywhere}
+a{color:var(--accent);text-underline-offset:3px;text-decoration-thickness:1px}
+a:hover{text-decoration-thickness:2px}
+:focus-visible,.tabs input:focus-visible+label{outline:2px solid var(--accent);outline-offset:3px}
+header,.brand,.head,.heading,.tabs,.line,summary{display:flex;align-items:center;gap:16px}
+header{padding:19px 0;border-bottom:1px solid var(--edge);font-size:14px;color:var(--muted)}
+header a{margin-left:auto}
+.home header{border:0}
+.home header a+a{margin-left:6px}
+.home header a{display:inline-flex;align-items:center;min-height:44px}
+.home .run{background:var(--accent);color:white;padding:0 16px;text-decoration:none;font-weight:590;border-radius:5px}
+.home .run:hover{background:#084c45}
+.intro{margin:22px 0 30px}
+.intro h1{font-size:clamp(2rem,4.4vw,3.7rem);line-height:1.08}
+.intro p{max-width:62ch;color:var(--muted);font-size:1.16rem;margin-top:13px;line-height:1.45;text-wrap:pretty}
+.example{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;border-top:1px solid var(--edge);padding:15px 0 4px}
+.example strong{color:var(--accent)}
+.example span{color:var(--muted);font-size:14px}
+#start{margin:36px 0 8px;padding:24px 0 10px;border-top:1px solid var(--edge);scroll-margin-top:12px}
+#start p{max-width:70ch;margin:10px 0}
+#start pre{padding:14px 17px;background:var(--quiet);white-space:pre-wrap;word-break:break-word}
+@media(max-width:560px){
+  .home header a+a{margin-left:0}
+  .home .run{padding:0 10px}
+  .intro{margin:12px 0 22px}
+  .intro p{font-size:1rem;margin-top:9px}
+  .example span{font-size:13px}
+}
+.brand{font-size:21px;gap:9px;letter-spacing:-.04em;color:var(--ink);font-weight:720}
+.brand svg{width:66px;flex:none}
+.head,.heading{justify-content:space-between;align-items:baseline;color:var(--muted)}
+.head{margin:29px 0 4px}
+h1,h2,p,ul{margin:0}
+h1,h2{font-weight:660;line-height:1.24;letter-spacing:-.025em;color:var(--ink);text-wrap:balance}
+h1{font-size:2.15rem;letter-spacing:-.036em}
+h2{font-size:1.21rem}
+.heading{margin-bottom:12px;font-size:14px}
+.heading span{text-align:right}
+.scope,.note,.label>span,.actions li>span:not(.label),details p{color:var(--muted);font-size:14px}
+.note{margin:10px 0 0;text-wrap:pretty;max-width:80ch}
+.tabs{margin:20px 0 28px;border-bottom:1px solid #c9d7d3;gap:28px;position:relative}
+.tabs input{position:absolute;width:1px;height:1px;opacity:0}
+.tabs label{display:flex;align-items:center;min-height:45px;cursor:pointer;font-weight:560;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs label span+span{display:none}
+.tabs input:checked+label{color:var(--accent);border-color:currentColor;font-weight:660}
+.tabs label:hover{color:var(--accent)}
+section{display:none}
+main:has(#weekly:checked) .weekly,main:has(#delivery:checked) .delivery,main:has(#costs:checked) .costs,
+main:has(#performance:checked) .performance,main:has(#overlap:checked) .overlap{display:block}
+.overview,.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.06fr);gap:5%}
+.split{grid-template-columns:minmax(0,2fr) minmax(0,3fr)}
+.overview{margin-bottom:35px}
+.performance .split{margin-top:35px}
+ul{list-style:none;padding:0}
+strong,b{font-weight:610}
+.label,.label>span,.actions li>span:not(.label){display:block;min-width:0}
+.label>span,.actions li>span:not(.label){margin-top:1px}
+.actions li+li,.line+.line,details+details,.actions li:first-child,.heading+.line,.heading+details,.note+details,footer{border-top:1px solid var(--edge)}
+.actions li:not(:has(details)),.line,summary{padding:10px 0;min-height:46px}
+.line>.label,summary>.label{flex:1}
+.line b,summary b{font-weight:600;text-align:right}
+.delivery summary b{color:var(--accent)}
+.warn,.delivery summary .warn{color:var(--warn)}
+.total b{font-size:1.2rem}
+.change{font-size:14px;color:var(--muted)}
+.costs summary b,.costs .line b{min-width:4.6em}
+details summary{cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary:after{content:"";width:7px;height:7px;flex:none;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);margin:0 6px 0 0;color:var(--muted)}
+details[open]>summary:after{transform:rotate(45deg)}
+summary:hover,tbody tr:hover{background:var(--quiet)}
+details p,details .note{margin:0 0 12px}
+dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 20px;font-size:14px;margin:2px 0 18px}
+dt{color:var(--muted)}
+dd{margin:0}
+code{font-size:.92em}
+.extra,.note+details{margin-top:19px}
+table{width:100%;border-collapse:collapse;line-height:1.35}
+th,td{text-align:right;padding:11px 6px;border-bottom:1px solid var(--edge);font-weight:450}
+th:first-child{text-align:left;padding-left:0}
+th:last-child,td:last-child{padding-right:0}
+thead th{color:var(--muted);font-weight:500;font-size:13px;padding-top:0;padding-bottom:8px}
+tbody th,.compare td:first-of-type{font-weight:600}
+.compare td:not(:first-of-type){color:var(--muted)}
+.compare td{width:23%}
+.projects td,.tools td{width:15%}
+.projects td:nth-child(3),.tools td:last-child{width:27%}
+.tools{margin-top:24px}
+meter{width:clamp(45px,10vw,118px);height:5px;border:none;vertical-align:middle;background:var(--quiet);border-radius:0}
+meter::-webkit-meter-bar{background:var(--quiet);border:0;border-radius:0;height:5px}
+meter::-webkit-meter-optimum-value{background:var(--accent)}
+meter::-moz-meter-bar{background:var(--accent)}
+td meter{margin-right:16px}
+td:has(meter){white-space:nowrap}
+.projects td:has(meter),.tools td:has(meter){position:relative}
+@media(min-width:811px){
+  td meter{position:absolute;top:calc(50% - 2px);right:5.5em;margin:0;width:clamp(55px,10vw,118px)}
+  .tools td meter{right:7em}
+}
+.line meter{width:23%}
+footer{margin:35px 0 24px}
+footer summary,footer .note{font-size:13px}
+footer .note{max-width:none}
+footer:has(:target) summary{color:var(--accent)}
+@media(max-width:920px){
+  body{width:93%}
+  .overview,.split{gap:3.5%}
+  th,td{font-size:14px;padding:10px 4px}
+  .change{font-size:13px}
+  .line,summary{gap:10px}
+}
+@media(max-width:810px){
+  .overview,.split{grid-template-columns:1fr;gap:28px}
+  .compare td{width:22%}
+  .heading{margin-bottom:10px}
+  .overview,.tabs{margin-bottom:24px}
+  .line meter{width:30%}
+  .tools meter,.projects meter{display:none}
+  td:has(meter){white-space:normal}
+  .projects td:nth-child(3){width:17%}
+  .projects td:nth-child(4){width:23%}
+  .projects td:last-child{width:11%}
+}
+@media(max-width:560px){
+  body{width:auto;margin:0 16px;font-size:14px}
+  header{padding:12px 0;font-size:12px;gap:10px}
+  .brand{font-size:18px;gap:6px}
+  .brand svg{width:47px}
+  .head,.heading{align-items:flex-start;flex-wrap:wrap;gap:4px 8px;font-size:13px}
+  .head{flex-direction:column;margin:20px 0 2px}
+  h1{font-size:1.72rem}
+  h2{font-size:1.15rem}
+  .scope,.note,.label>span,.actions li>span:not(.label),details p{font-size:13px}
+  .scope{text-wrap:balance}
+  dl{font-size:13px;gap:5px 12px}
+  .tabs{margin:10px 0 20px;gap:0;justify-content:space-between}
+  .tabs label{font-size:14px;justify-content:center;min-width:42px}
+  .tabs:has(input:nth-of-type(2):last-of-type){justify-content:flex-start;gap:24px}
+  .tabs label span{display:none}
+  .tabs label span+span{display:inline}
+  summary,.line{gap:8px}
+  .compare th,.compare td,.projects th,.projects td,.tools th,.tools td{width:auto}
+  th,td{font-size:13px;padding:10px 3px}
+  thead th{font-size:12px;vertical-align:bottom}
+  td{overflow-wrap:normal}
+  tbody th{max-width:31vw}
+  .projects td:nth-child(3),.projects td:nth-child(4),.projects td:last-child,.tools td:last-child{width:auto}
+  .costs summary b{min-width:auto}
+  .costs summary .change{font-size:12px}
+  footer{margin-top:26px}
+}
+@media(max-width:365px){
+  body{margin:0 11px}
+  header{gap:7px;font-size:11.5px}
+  .tabs label,td,tbody th{font-size:12.5px}
+  .tools thead th,.projects thead th{font-size:11.5px}
+  .brand svg{width:40px}
+}
+@supports not selector(main:has(input:checked)){.tabs{display:none}section{display:block;margin-top:32px}}
+@media print{
+  body{width:100%;font-size:11pt}
+  .tabs,header a,summary:after{display:none}
+  section{display:block;margin:2em 0}
+  .overview,.split{display:block}
+  .overview>div+div,.split>div+div{margin-top:2em}
+  .heading{break-after:avoid}
+  tr,.line,details,li{break-inside:avoid}
+}
+</style></head><body class="home">
+    <header><span class="brand"><svg viewBox="0 0 62 23" shape-rendering="crispEdges" aria-hidden="true"><path stroke="#1c1b18" d="M18 0.5h3M13 1.5h3M17 1.5h1M21 1.5h1M12 2.5h1M16 2.5h2M21 2.5h1M9 3.5h4M17 3.5h1M21 3.5h1M6 4.5h3M18 4.5h5M3 5.5h3M23 5.5h2M1 6.5h2M25 6.5h2M43 6.5h6M1 7.5h1M11 7.5h5M27 7.5h2M40 7.5h3M49 7.5h3M1 8.5h1M3 8.5h2M12 8.5h3M29 8.5h11M52 8.5h2M1 9.5h1M3 9.5h1M54 9.5h1M1 10.5h1M55 10.5h1M1 11.5h1M56 11.5h1M1 12.5h1M57 12.5h1M1 13.5h5M58 13.5h1M2 14.5h1M6 14.5h2M59 14.5h1M2 15.5h2M59 15.5h1M4 16.5h3M10 16.5h1M60 16.5h1M11 17.5h2M60 17.5h1M13 18.5h1M60 18.5h1"/><path stroke="#8a6a42" d="M18 1.5h3M13 2.5h3M18 2.5h3M18 3.5h3M40 11.5h2M30 12.5h2M52 12.5h2M46 13.5h1M22 14.5h1M45 14.5h1M21 15.5h1M37 15.5h2M44 15.5h1M7 16.5h3M21 16.5h1M44 16.5h1M50 16.5h2M13 17.5h2M22 17.5h1M27 17.5h2M44 17.5h1M14 18.5h2M34 18.5h2M45 18.5h1M14 19.5h1M41 19.5h3M58 19.5h3M14 20.5h2M17 20.5h1M19 20.5h1M21 20.5h1M23 20.5h1M25 20.5h1M27 20.5h1M29 20.5h1M31 20.5h1M33 20.5h1M35 20.5h1M37 20.5h1M39 20.5h1M41 20.5h20M15 21.5h26M44 21.5h14"/><path stroke="#d2b27e" d="M13 3.5h1M9 4.5h4M6 5.5h3M3 6.5h3M23 6.5h2M25 7.5h2M43 7.5h6M27 8.5h2M40 8.5h3M49 8.5h3M29 9.5h11M52 9.5h2M54 10.5h1M55 11.5h1M56 12.5h1M57 13.5h1M58 14.5h1"/><path stroke="#b8935f" d="M14 3.5h3M13 4.5h5M9 5.5h14M6 6.5h17M2 7.5h9M16 7.5h9M2 8.5h1M5 8.5h7M15 8.5h12M43 8.5h6M2 9.5h1M4 9.5h25M40 9.5h12M2 10.5h52M2 11.5h38M42 11.5h13M2 12.5h28M32 12.5h20M54 12.5h2M6 13.5h40M47 13.5h10M3 14.5h3M8 14.5h14M23 14.5h22M46 14.5h12M4 15.5h17M22 15.5h15M39 15.5h5M45 15.5h14M11 16.5h10M22 16.5h22M45 16.5h5M52 16.5h8M15 17.5h7M23 17.5h4M29 17.5h15M45 17.5h15M16 18.5h18M36 18.5h9M46 18.5h14M15 19.5h26M44 19.5h14M16 20.5h1M18 20.5h1M20 20.5h1M22 20.5h1M24 20.5h1M26 20.5h1M28 20.5h1M30 20.5h1M32 20.5h1M34 20.5h1M36 20.5h1M38 20.5h1M40 20.5h1"/><g transform="translate(0 18)"><path stroke="#1e3557" d="M7 0.5h3M62 0.5h2M5 1.5h2M10 1.5h1M60 1.5h1M64 1.5h1M3 2.5h2M12 2.5h3M19 2.5h4M30 2.5h3M42 2.5h4M55 2.5h2M63 2.5h1M2 3.5h1M64 3.5h1M3 4.5h2M62 4.5h2M5 5.5h6M17 5.5h7M33 5.5h9M49 5.5h13M11 6.5h6M24 6.5h9M42 6.5h7"/><path stroke="#f3ead7" d="M7 1.5h3M61 1.5h3M5 2.5h7M57 2.5h6M3 3.5h6M11 3.5h47M60 3.5h4M5 4.5h9M16 4.5h15M32 4.5h18M52 4.5h10M11 5.5h6M24 5.5h9M42 5.5h7"/><path stroke="#cfdcd9" d="M9 3.5h2M58 3.5h2M14 4.5h2M31 4.5h1M50 4.5h2"/></g></svg>Hitch</span><a href="https://github.com/withcoyote/hitch-mcp">GitHub</a><a class="run" href="#start">Run your report</a></header>
+    <main><div class="intro"><h1>What shipped in Capy this week?</h1>
+      <p>Hitch connects your agents’ work to pull requests and billed costs. Try the report below to see which changes need a review.</p></div>
+      <div class="example"><strong>Interactive sample</strong><span>Fictional projects · Nov 9 – 15, 2026</span></div>
+    <p class="scope">2 projects · 7 active threads · 7 of 7 transcripts complete</p>
+    
+    <div role="radiogroup" aria-label="Report view" class="tabs">
+    <input type="radio" name="view" id="weekly" aria-label="Weekly review" checked><label for="weekly"><span>Weekly review</span><span>Week</span></label><input type="radio" name="view" id="delivery" aria-label="Delivery (PRs)"><label for="delivery"><span>Delivery</span><span>PRs</span></label><input type="radio" name="view" id="costs" aria-label="Costs"><label for="costs"><span>Costs</span><span>Costs</span></label><input type="radio" name="view" id="performance" aria-label="Performance (Tools)"><label for="performance"><span>Performance</span><span>Tools</span></label><input type="radio" name="view" id="overlap" aria-label="Overlap"><label for="overlap"><span>Overlap</span><span>Overlap</span></label></div>
+    <section aria-label="Weekly review" class="weekly"><div class="overview"><div><div class="heading"><h2>To review</h2></div>
+    <ul class="actions"><li><span class="label"><strong>Check a failed thread</strong><span>Storefront · Repair the search fixture</span></span></li><li><strong>Fix example/shop #85</strong><span>Draft · Checks failed</span></li><li><span class="label"><strong>Check a $12.90 increase</strong><span>Operations · Rebuild the nightly catalog</span></span></li><li><span class="label"><strong>Compare overlapping work</strong><span>example/shop / checkout/summary.ts</span></span></li><li><strong>Review example/shop #83</strong><span>Checks passed</span></li><li><span class="label"><strong>Inspect download calls</strong><span>2m 23s in calls over 10 seconds</span></span></li></ul></div>
+    <div><div class="heading"><h2>What changed</h2></div><table class="compare" aria-label="Comparison with the previous period">
+    <thead><tr><th scope="col">Metric</th><th scope="col">This week</th><th scope="col">Previous</th><th scope="col">Change</th></tr></thead>
+    <tbody><tr><th scope="row">Billed</th><td>$29.90</td>
+    <td>$12.62</td><td>+$17.28</td></tr><tr><th scope="row">New threads</th><td>4</td>
+    <td>3</td><td>+1</td></tr><tr><th scope="row">Timed calls</th><td>88</td>
+    <td>9</td><td>+79</td></tr>
+    <tr><th scope="row">Grouped time</th><td>3m 22s</td>
+    <td>25.5 s</td><td>+2m 56s</td></tr><tr><th scope="row">Slow calls</th><td>4</td>
+    <td>0</td><td>+4</td></tr></tbody></table>
+    <p class="note">Each period covers 7 days. Archived threads count toward billing only. The two periods can have different timing coverage.</p></div></div>
+    <div class="heading"><h2>By project</h2></div><table class="projects" aria-label="Project activity and matched charges">
+    <thead><tr><th scope="col">Project</th><th scope="col">Active</th><th scope="col">Billed</th>
+    <th scope="col">Tool time</th><th scope="col">Slow</th></tr></thead>
+    <tbody><tr><th scope="row">Operations</th><td>3</td>
+      <td><meter aria-hidden="true" max="29.9" value="17.7"></meter>$17.70</td><td>3m 29s</td>
+      <td>2</td></tr><tr><th scope="row">Storefront</th><td>4</td>
+      <td><meter aria-hidden="true" max="29.9" value="12.2"></meter>$12.20</td><td>1m 7s</td>
+      <td>2</td></tr></tbody></table><p class="note">Active threads, matched charges, combined tool time and calls over 10 seconds. A dash means no data.</p></section><section aria-label="Delivery" class="delivery"><div class="heading"><h2>Pull requests</h2><span>5 linked</span></div><p class="note">Verified means a production deployment and a later successful check on the same commit.</p><details><summary><span class="label"><strong>Check tax rounding at checkout</strong><span>example/shop #83 · Checks passed</span></span>
+      <b class="">Open</b></summary>
+      <dl><dt>Head</dt><dd><code>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</code></dd><dt>Thread</dt><dd>cart</dd></dl></details><details><summary><span class="label"><strong>Fix the mobile order summary</strong><span>example/shop #85 · Checks failed</span></span>
+      <b class="warn">Draft</b></summary>
+      <dl><dt>Head</dt><dd><code>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</code></dd><dt>Thread</dt><dd>mobile</dd></dl></details><details><summary><span class="label"><strong>Rebuild the nightly catalog</strong><span>example/operations #27</span></span>
+      <b class="">Merged</b></summary>
+      <dl><dt>Head</dt><dd><code>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</code></dd><dt>Merge</dt><dd><code>bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb</code></dd><dt>Thread</dt><dd>exports</dd></dl></details><details><summary><span class="label"><strong>Show stock on the product page</strong><span>example/shop #81 · checks/stock smoke test</span></span>
+      <b class="">Verified</b></summary>
+      <dl><dt>Head</dt><dd><code>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</code></dd><dt>Merge</dt><dd><code>bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb</code></dd><dt>Deployed</dt><dd><time datetime="2026-11-15T00:00:00.000Z" title="2026-11-15T00:00:00.000Z">2026-11-15 00:00:00 UTC</time></dd><dt>Verified</dt><dd><time datetime="2026-11-15T02:24:00.000Z" title="2026-11-15T02:24:00.000Z">2026-11-15 02:24:00 UTC</time></dd><dt>Passed</dt><dd>checks/stock smoke test</dd><dt>Thread</dt><dd>stock</dd></dl></details><details><summary><span class="label"><strong>Restore the missing order emails</strong><span>example/operations #18</span></span>
+      <b class="">Deployed</b></summary>
+      <dl><dt>Head</dt><dd><code>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</code></dd><dt>Merge</dt><dd><code>bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb</code></dd><dt>Deployed</dt><dd><time datetime="2026-11-15T00:00:00.000Z" title="2026-11-15T00:00:00.000Z">2026-11-15 00:00:00 UTC</time></dd><dt>Thread</dt><dd>orders</dd></dl></details><details class="extra"><summary><span class="label"><strong>Threads without a linked pull request</strong></span><b>2</b></summary>
+      <p><span class="label"><strong>Repair the search fixture</strong><span>search</span></span></p><p><span class="label"><strong>Refresh the preview cache</strong><span>cache</span></span></p></details></section><section aria-label="Costs" class="costs"><div class="split"><div><div class="heading"><h2>By project</h2></div><div class="line total"><span class="label"><strong>Total billed</strong><span>Previous $12.62</span></span><b>$29.90</b></div><div class="line"><span class="label"><strong>Operations</strong></span><meter aria-hidden="true" max="29.9" value="17.7"></meter><b>$17.70</b></div><div class="line"><span class="label"><strong>Storefront</strong></span><meter aria-hidden="true" max="29.9" value="12.2"></meter><b>$12.20</b></div>
+    
+    <p class="note">Billed USD excludes subscription reference prices. Recent totals can change.</p></div>
+    <div><div class="heading"><h2>By thread</h2><span>Change / Billed</span></div><details><summary><span class="label"><strong>Rebuild the nightly catalog</strong><span>Operations · idle</span></span>
+    <span class="change">+$12.90</span><b>$17.25</b></summary>
+    <p class="note">Previous $4.35 · merged · exports</p></details><details><summary><span class="label"><strong>Check tax rounding at checkout</strong><span>Storefront · idle</span></span>
+    <span class="change">+$6.40</span><b>$6.40</b></summary>
+    <p class="note">Previous $0.00 · open · cart</p></details><details><summary><span class="label"><strong>Fix the mobile order summary</strong><span>Storefront · idle</span></span>
+    <span class="change">+$3.24</span><b>$3.24</b></summary>
+    <p class="note">Previous $0.00 · draft · mobile</p></details><details><summary><span class="label"><strong>Show stock on the product page</strong><span>Storefront · idle</span></span>
+    <span class="change">+$1.63</span><b>$1.63</b></summary>
+    <p class="note">Previous $0.00 · verified · stock</p></details><details><summary><span class="label"><strong>Repair the search fixture</strong><span>Storefront · failed</span></span>
+    <span class="change">+$0.93</span><b>$0.93</b></summary>
+    <p class="note">Previous $0.00 · No linked result in sample · search</p></details><details><summary><span class="label"><strong>Restore the missing order emails</strong><span>Operations · idle</span></span>
+    <span class="change">−$2.27</span><b>$0.45</b></summary>
+    <p class="note">Previous $2.72 · deployed · orders</p></details><details><summary><span class="label"><strong>Refresh the preview cache</strong><span>Operations · idle</span></span>
+    <span class="change">−$5.55</span><b>$0.00</b></summary>
+    <p class="note">Previous $5.55 · No linked result in sample · cache</p></details></div></div></section><section aria-label="Performance" class="performance"><div class="heading"><h2>Tool time</h2><span>4m 37s combined · 3m 22s grouped</span></div><p class="note">4 of 88 measured calls took over 10 seconds and used 83.5% of combined tool time.</p><p class="note">First timed shell or read in the sample · median 420 ms · 0 of 7 over a minute.</p><table aria-label="Time by tool" class="tools"><thead><tr><th scope="col">Tool</th><th scope="col">Timed</th>
+      <th scope="col">Missing</th><th scope="col">Slow</th><th scope="col">Time</th></tr></thead><tbody><tr><th scope="row">download</th>
+    <td>1</td><td>0</td><td>1</td>
+    <td><meter aria-hidden="true" max="277080" value="143000"></meter>2m 23s</td></tr><tr><th scope="row">bash</th>
+    <td>43</td><td>1</td><td>1</td>
+    <td><meter aria-hidden="true" max="277080" value="82790"></meter>1m 22s</td></tr><tr><th scope="row">browser</th>
+    <td>2</td><td>0</td><td>2</td>
+    <td><meter aria-hidden="true" max="277080" value="41000"></meter>41 s</td></tr><tr><th scope="row">read</th>
+    <td>42</td><td>0</td><td>0</td>
+    <td><meter aria-hidden="true" max="277080" value="10290"></meter>10.3 s</td></tr></tbody></table><p class="note">1 call lacks timings. The longest timed call in each group estimates parallel work. Agents can overlap. Personal wait time is unknown.</p><div class="split"><div><div class="heading"><h2>By project</h2><span>Combined</span></div>
+    <div class="line"><span class="label"><strong>Operations</strong><span>2 slow calls</span></span><b>3m 29s</b></div><div class="line"><span class="label"><strong>Storefront</strong><span>2 slow calls</span></span><b>1m 7s</b></div></div>
+    <div><div class="heading"><h2>By thread</h2><span>Combined</span></div><details><summary><span class="label"><strong>Rebuild the nightly catalog</strong><span>Operations</span></span><b>3m 16s</b></summary>
+    <p class="note">Grouped 2m 28s · First shell or read 47.3 s · exports</p></details><details><summary><span class="label"><strong>Repair the search fixture</strong><span>Storefront</span></span><b>47.5 s</b></summary>
+    <p class="note">Grouped 29.1 s · First shell or read 420 ms · search</p></details><details><summary><span class="label"><strong>Check tax rounding at checkout</strong><span>Storefront</span></span><b>6.5 s</b></summary>
+    <p class="note">Grouped 5.1 s · First shell or read 420 ms · cart</p></details><details><summary><span class="label"><strong>Fix the mobile order summary</strong><span>Storefront</span></span><b>6.5 s</b></summary>
+    <p class="note">Grouped 5.1 s · First shell or read 420 ms · mobile</p></details><details><summary><span class="label"><strong>Show stock on the product page</strong><span>Storefront</span></span><b>6.5 s</b></summary>
+    <p class="note">Grouped 5.1 s · First shell or read 420 ms · stock</p></details><details><summary><span class="label"><strong>Restore the missing order emails</strong><span>Operations</span></span><b>6.5 s</b></summary>
+    <p class="note">Grouped 5.1 s · First shell or read 420 ms · orders</p></details><details><summary><span class="label"><strong>Refresh the preview cache</strong><span>Operations</span></span><b>6.5 s</b></summary>
+    <p class="note">Grouped 5.1 s · First shell or read 420 ms · cache</p></details></div></div></section><section aria-label="Overlap" class="overlap"><div class="heading"><h2>Possible duplicate work</h2><span>1 match</span></div><p class="note">A shared file or title can be intentional. Compare the assignments before starting another run.</p><details><summary><span class="label"><strong>example/shop / checkout/summary.ts</strong><span>Same file · 2 threads · 2 pull requests</span></span></summary>
+      <p>example/shop #83<br>example/shop #85<br>cart<br>mobile</p></details></section>
+    <aside id="start" tabindex="-1"><h2>Run your own report</h2>
+  <p>Use Node.js 22.13 or newer. These commands run on your computer. The first check works without an account.</p>
+  <pre><code>git clone https://github.com/withcoyote/hitch-mcp.git
+cd hitch-mcp
+node bin/hitch.mjs doctor</code></pre>
+  <p>To check a public pull request, replace the example URL. Hitch sends the repository name and PR number to GitHub.</p>
+  <pre><code>node bin/hitch.mjs report --public-pr https://github.com/example/shop/pull/42</code></pre>
+  <p>For your own Capy projects, set <code>CAPY_API_KEY</code> in your local environment. Keep the key and report private.</p>
+  <pre><code>node bin/hitch.mjs report --all --html ../week.html</code></pre>
+  <p><a href="https://github.com/withcoyote/hitch-mcp/blob/main/docs/reports.md">Report guide</a> · <a href="https://github.com/withcoyote/hitch-mcp/blob/main/INSTALL.md">Connect ChatGPT or Claude</a></p>
+</aside></main><footer><details><summary><span class="label"><strong>Coverage and limits</strong></span></summary>
+    <p class="note" id="coverage" tabindex="-1">7 active threads · 7 of 7 transcripts complete</p>
+    <p class="note">From 2026-11-09T00:00:00.000Z until 2026-11-16T00:00:00.000Z (exclusive). The previous period starts 2026-11-02T00:00:00.000Z.</p>
+    
+    
+    </details><p class="note">All data is fictional. This demo makes no requests. Hitch is an independent project. Capy does not make or endorse it.</p></footer></body></html>
