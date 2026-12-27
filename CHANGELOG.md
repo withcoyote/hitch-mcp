@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 · Unreleased
+## 0.3.0 · 27 December 2026
 
 - Start with a read-only connection. The approval page shows whether an existing connection is read-only, has writes enabled or has writes paused. See [permissions and upgrades](INSTALL.md#connection-permissions).
 - Run `node bin/hitch.mjs doctor` locally or ask `bridge_doctor` to check a connection. Check public pull requests with `report --public-pr` without a login.

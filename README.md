@@ -6,14 +6,14 @@ Hitch turns a week of [Capy](https://capy.ai) work into one report. Follow a thr
 
 ## Try it in 30 seconds
 
-**[Download the interactive demo](https://github.com/withcoyote/hitch-mcp/releases/download/v0.2.1/hitch-demo.html)** and open the file in your browser. Try **Delivery** and expand a row. Then open **Overlap** to see what the checkout changes have in common. The sample is fictional. It works offline without an account.
+**[Try the interactive report](https://withcoyote.github.io/hitch-mcp/)** or [download the offline demo](https://github.com/withcoyote/hitch-mcp/releases/download/v0.3.0/hitch-demo.html). Open **Delivery** and expand a row. Then check **Overlap** to see what the checkout changes have in common. The sample uses fictional data and needs no account.
 
-[![A 30-second tour of Hitch. A weekly review leads to pull request evidence, billed costs, slow tool calls and two pull requests that change checkout/summary.ts.](docs/images/hitch-report.gif)](https://github.com/withcoyote/hitch-mcp/releases/download/v0.2.1/hitch-demo.html)
+[![A 30-second tour of Hitch. A weekly review leads to pull request evidence, billed costs, slow tool calls and two pull requests that change checkout/summary.ts.](docs/images/hitch-report.gif)](https://withcoyote.github.io/hitch-mcp/)
 
-With Node.js 22.13 or later, you can also run the [v0.2.1 demo](https://github.com/withcoyote/hitch-mcp/releases/tag/v0.2.1) from GitHub.
+With Node.js 22.13 or later, you can also run the [v0.3.0 demo](https://github.com/withcoyote/hitch-mcp/releases/tag/v0.3.0) from GitHub.
 
 ```sh
-npx --yes https://github.com/withcoyote/hitch-mcp/releases/download/v0.2.1/hitch-mcp-0.2.1.tgz report --demo --html hitch-demo.html
+npx --yes https://github.com/withcoyote/hitch-mcp/releases/download/v0.3.0/hitch-mcp-0.3.0.tgz report --demo --html hitch-demo.html
 ```
 
 ## Try a real pull request
