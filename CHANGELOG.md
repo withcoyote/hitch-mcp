@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1 · 26 December 2026
+
+- Compare active threads, billed usage, tool time and slow calls by project in the [weekly report](docs/reports.md). Projects with the same name now show a short ID.
+- Use the five report views on a phone or switch between them with the arrow keys. Expand a row to see the underlying records.
+- Fix a report failure when Capy returns more than 50 records to keep a tool group together. Hitch counts the full group and still rejects repeated message IDs.
+
 ## 0.2.0 · 26 December 2026
 
 ### Work reports

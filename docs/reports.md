@@ -1,6 +1,6 @@
 # Your week in Capy
 
-[Open the sample offline](https://github.com/withcoyote/hitch-mcp/releases/download/v0.2.0/hitch-demo.html) by downloading the file and opening it in a browser. Try **Delivery** for a production check and **Overlap** for two changes to the same file. All seven threads are fictional. The page has no scripts or remote resources.
+[Open the sample offline](https://github.com/withcoyote/hitch-mcp/releases/download/v0.2.1/hitch-demo.html) by downloading the file and opening it in a browser. Try **Delivery** for a production check and **Overlap** for two changes to the same file. All seven threads are fictional. The page has no scripts or remote resources.
 
 ## Run a report
 
@@ -11,10 +11,10 @@ node bin/hitch.mjs report --demo
 node bin/hitch.mjs report --demo --html sample.html
 ```
 
-Without a checkout, use the [release](https://github.com/withcoyote/hitch-mcp/releases/tag/v0.2.0). This command downloads the CLI from GitHub. The demo itself makes no network requests.
+Without a checkout, use the [release](https://github.com/withcoyote/hitch-mcp/releases/tag/v0.2.1). This command downloads the CLI from GitHub. The demo itself makes no network requests.
 
 ```sh
-npx --yes https://github.com/withcoyote/hitch-mcp/releases/download/v0.2.0/hitch-mcp-0.2.0.tgz report --demo --html sample.html
+npx --yes https://github.com/withcoyote/hitch-mcp/releases/download/v0.2.1/hitch-mcp-0.2.1.tgz report --demo --html sample.html
 ```
 
 For a live report, use the checkout commands below or replace `node bin/hitch.mjs` with the same `npx` prefix. Supply `CAPY_API_KEY` through your local environment. Keep it out of commands, chat and Git. The local command reads what that key permits, independently of any Hitch connection. Start with one project.

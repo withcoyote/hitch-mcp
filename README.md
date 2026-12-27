@@ -6,14 +6,14 @@ Hitch puts the evidence in one report. Follow a [Capy](https://capy.ai) thread t
 
 ## Try it in 30 seconds
 
-**[Download the interactive demo](https://github.com/withcoyote/hitch-mcp/releases/download/v0.2.0/hitch-demo.html)** and open the file in your browser. Try **Delivery** and expand a row. Then open **Overlap** to see what the checkout changes have in common. The sample is fictional. It works offline without an account.
+**[Download the interactive demo](https://github.com/withcoyote/hitch-mcp/releases/download/v0.2.1/hitch-demo.html)** and open the file in your browser. Try **Delivery** and expand a row. Then open **Overlap** to see what the checkout changes have in common. The sample is fictional. It works offline without an account.
 
-[![A 30-second tour of Hitch. A weekly review leads to pull request evidence, billed costs, slow tool calls and two pull requests that change checkout/summary.ts.](docs/images/hitch-report.gif)](https://github.com/withcoyote/hitch-mcp/releases/download/v0.2.0/hitch-demo.html)
+[![A 30-second tour of Hitch. A weekly review leads to pull request evidence, billed costs, slow tool calls and two pull requests that change checkout/summary.ts.](docs/images/hitch-report.gif)](https://github.com/withcoyote/hitch-mcp/releases/download/v0.2.1/hitch-demo.html)
 
-With Node.js 22.13 or later, you can also make the demo yourself. This downloads the command from the [GitHub release](https://github.com/withcoyote/hitch-mcp/releases/tag/v0.2.0).
+With Node.js 22.13 or later, you can also make the demo yourself. This downloads the command from the [GitHub release](https://github.com/withcoyote/hitch-mcp/releases/tag/v0.2.1).
 
 ```sh
-npx --yes https://github.com/withcoyote/hitch-mcp/releases/download/v0.2.0/hitch-mcp-0.2.0.tgz report --demo --html hitch-demo.html
+npx --yes https://github.com/withcoyote/hitch-mcp/releases/download/v0.2.1/hitch-mcp-0.2.1.tgz report --demo --html hitch-demo.html
 ```
 
 **[Run it on your work](docs/reports.md)** with a Capy key or a list of GitHub pull requests. The local command needs no Worker. Keep reports with real data private.
