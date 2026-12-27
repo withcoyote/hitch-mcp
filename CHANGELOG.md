@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1 · 27 December 2026
+
+- Expand a row under **To review** in the [weekly report](docs/reports.md) to see the charges, tool times or pull requests behind it.
+- See separate counts for merged, deployed and verified pull requests. Hitch leaves out the breakdown when it has shortened the list.
+- Use the report in light or dark mode. The [interactive sample](https://withcoyote.github.io/hitch-mcp/) and the offline export follow your device settings.
+
 ## 0.3.0 · 27 December 2026
 
 - Start with a read-only connection. The approval page shows whether an existing connection is read-only, has writes enabled or has writes paused. See [permissions and upgrades](INSTALL.md#connection-permissions).

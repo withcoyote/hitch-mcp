@@ -1,6 +1,6 @@
 # Your week in Capy
 
-[Try the interactive report](https://withcoyote.github.io/hitch-mcp/) or [download the offline demo](https://github.com/withcoyote/hitch-mcp/releases/download/v0.3.0/hitch-demo.html). Try **Delivery** for a production check and **Overlap** for two changes to the same file. All seven threads are fictional. The page has no scripts or remote resources.
+[Try the interactive report](https://withcoyote.github.io/hitch-mcp/) or [download the offline demo](https://github.com/withcoyote/hitch-mcp/releases/download/v0.3.1/hitch-demo.html). Expand a row under **To review** to see the charges, tool times or pull requests behind it. Open **Delivery** for the production check. All seven threads are fictional. The page has no scripts or remote resources.
 
 ## Run a report
 
@@ -11,10 +11,10 @@ node bin/hitch.mjs report --demo
 node bin/hitch.mjs report --demo --html sample.html
 ```
 
-To run the demo without a checkout, use the [v0.3.0 release](https://github.com/withcoyote/hitch-mcp/releases/tag/v0.3.0). This command downloads the CLI from GitHub. The demo itself makes no network requests.
+To run the demo without a checkout, use the [v0.3.1 release](https://github.com/withcoyote/hitch-mcp/releases/tag/v0.3.1). This command downloads the CLI from GitHub. The demo itself makes no network requests.
 
 ```sh
-npx --yes https://github.com/withcoyote/hitch-mcp/releases/download/v0.3.0/hitch-mcp-0.3.0.tgz report --demo --html sample.html
+npx --yes https://github.com/withcoyote/hitch-mcp/releases/download/v0.3.1/hitch-mcp-0.3.1.tgz report --demo --html sample.html
 ```
 
 For the commands below, use this checkout. Start with a public pull request. Replace the URL with a real one. The first command stays offline. The second sends an anonymous read to GitHub. Neither needs a Capy key, GitHub login or Cloudflare account.

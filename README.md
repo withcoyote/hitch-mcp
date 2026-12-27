@@ -6,14 +6,14 @@ Hitch turns a week of [Capy](https://capy.ai) work into one report. Follow a thr
 
 ## Try it in 30 seconds
 
-**[Try the interactive report](https://withcoyote.github.io/hitch-mcp/)** or [download the offline demo](https://github.com/withcoyote/hitch-mcp/releases/download/v0.3.0/hitch-demo.html). Open **Delivery** and expand a row. Then check **Overlap** to see what the checkout changes have in common. The sample uses fictional data and needs no account.
+**[Try the interactive report](https://withcoyote.github.io/hitch-mcp/)** or [download the offline demo](https://github.com/withcoyote/hitch-mcp/releases/download/v0.3.1/hitch-demo.html). Open **Check a $12.90 increase** to see what the nightly catalog rebuild cost each week. Then open **Compare overlapping work** to see which two pull requests changed the same file. The sample uses fictional data and needs no account.
 
-[![A 30-second tour of Hitch. A weekly review leads to pull request evidence, billed costs, slow tool calls and two pull requests that change checkout/summary.ts.](docs/images/hitch-report.gif)](https://withcoyote.github.io/hitch-mcp/)
+[![A 30-second tour of Hitch. Compare weekly costs, find a slow download, check a deployment and see which two pull requests changed checkout/summary.ts.](docs/images/hitch-report.gif)](https://withcoyote.github.io/hitch-mcp/)
 
-With Node.js 22.13 or later, you can also run the [v0.3.0 demo](https://github.com/withcoyote/hitch-mcp/releases/tag/v0.3.0) from GitHub.
+With Node.js 22.13 or later, you can also run the [v0.3.1 demo](https://github.com/withcoyote/hitch-mcp/releases/tag/v0.3.1) from GitHub.
 
 ```sh
-npx --yes https://github.com/withcoyote/hitch-mcp/releases/download/v0.3.0/hitch-mcp-0.3.0.tgz report --demo --html hitch-demo.html
+npx --yes https://github.com/withcoyote/hitch-mcp/releases/download/v0.3.1/hitch-mcp-0.3.1.tgz report --demo --html hitch-demo.html
 ```
 
 ## Try a real pull request

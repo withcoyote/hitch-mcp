@@ -62,6 +62,55 @@ test('untrusted thread labels stay plain text in HTML and terminal output', () =
   assert.doesNotMatch(reportHtml(r),/<script>/);
 });
 
+function weeklyView(html) {
+  const section = html.match(/<section [^>]*aria-label="Weekly review"[^>]*>(.*?)<\/section>/s);
+  assert.ok(section,'Missing weekly review');
+  return section[1];
+}
+
+test('weekly rows disclose their own evidence without sending a sample reader to GitHub', () => {
+  const report = demoReport();
+  const week = weeklyView(reportHtml(report));
+  const rows = [...week.matchAll(/<details><summary>(.*?)<\/summary>(.*?)<\/details>/gs)];
+  const proof = name => {
+    const row = rows.find(([,summary]) => summary.includes(name));
+    assert.ok(row,'Missing review row for ' + name);
+    return row[2];
+  };
+  assert.match(proof('Check a failed thread'),/Thread search.*\$0\.93 billed.*47\.5 s combined tool time/);
+  assert.match(proof('Fix example/shop #85'),/Fix the mobile order summary/);
+  assert.match(proof('Check a $12.90 increase'),/\$17\.25 billed.*\$4\.35 previous/);
+  assert.match(proof('Compare overlapping work'),/example\/shop #83.*example\/shop #85/);
+  assert.match(proof('Review example/shop #83'),/Check tax rounding at checkout/);
+  assert.match(proof('Inspect download calls'),/1 slow call.*1 timed call/);
+  assert.doesNotMatch(week,/href=/);
+
+  report.demo = false;
+  const live = weeklyView(reportHtml(report));
+  assert.match(live,/href="https:\/\/github.com\/example\/shop\/pull\/85" target="_blank" rel="noopener noreferrer"/);
+});
+
+test('weekly pull counts distinguish verification and deployment and skip a truncated list', () => {
+  const report = demoReport();
+  const week = weeklyView(reportHtml(report));
+  assert.match(week,/5 linked/);
+  assert.match(week,/1 verified/);
+  assert.match(week,/1 deployed/);
+  report.delivery.omitted = 1;
+  const truncated = reportHtml(report);
+  assert.doesNotMatch(weeklyView(truncated),/5 linked|1 verified|1 deployed/);
+  assert.match(truncated,/6 linked/);
+});
+
+test('a request without sampled timings or charges keeps its identifier without inventing zeroes', () => {
+  const report = summarize({ window:demoReport().window, threads:[
+    { id:'thread_draft', title:'Choose a release date', projectId:'project_shop', needsYou:true }
+  ] });
+  const week = weeklyView(reportHtml(report));
+  assert.match(week,/Answer a request.*Choose a release date.*Thread thread_draft/s);
+  assert.doesNotMatch(week,/\$0\.00|0 ms|0 linked|undefined/);
+});
+
 test('the project table distinguishes namesakes, empty projects, zero charges and missing measurements', () => {
   const projects = [
     { projectId:'project_shop', name:'Home', active:1 },

@@ -4,7 +4,7 @@ import { demoReport } from './report-demo.mjs';
 import { reportStyle } from './report-style.mjs';
 import { pullReference } from './work-report.mjs';
 
-export const reportPolicy = "default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'sha256-4qIBbfgpdk17nK/IvJJISymSImPxvX/VwNapbIerfHM='";
+export const reportPolicy = "default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'sha256-3X1K+VbxgsgD56QQZqrDVQcWTAGnv/Rs3n3mQ6uvlOg='";
 const dollars = n => n == null ? 'Unknown' : n > 0 && n < 0.01 ? '<$0.01' : '$' + n.toFixed(2);
 const delta = (n, format = String) => n == null ? 'Unknown' : (n < 0 ? '−' : n > 0 ? '+' : '') + format(Math.abs(n));
 const duration = n => n == null ? 'Unknown' : n < 1000 ? Math.round(n) + ' ms' : n < 60000 ? +(n / 1000).toFixed(1) + ' s' :
@@ -13,7 +13,7 @@ const count = n => Number.isFinite(n) ? n.toLocaleString('en-US') : '—';
 const quantity = (n, item) => count(n) + ' ' + item + (n === 1 ? '' : 's');
 const plain = v => String(v).replaceAll('_',' ');
 const reasons = { same_title:'Similar titles', same_issue:'Same issue', same_pull:'Same pull request', shared_file:'Same file' };
-const states = { open:'Open', draft:'Draft', closed:'Closed', unverified:'Unverified', merged:'Merged', deployed:'Deployed', verified:'Verified' };
+const states = { verified:'Verified', deployed:'Deployed', merged:'Merged', open:'Open', draft:'Draft', closed:'Closed', unverified:'Unverified' };
 const period = r => r.window.from.slice(0,10) + ' to ' + r.window.to.slice(0,10) + ' UTC';
 const summary = r => r.githubOnly ? 'Only supplied pull requests were checked.' :
   `${quantity(r.coverage.threads,'active thread')} · ${count(r.coverage.completed)} of ${quantity(r.coverage.eligible,'transcript')} complete` +
@@ -67,10 +67,10 @@ function action(a) {
   }
 }
 
+const actionTitle = (a, name) => a.url ? name + ' ' + pull(pullReference(a.url)) : name;
 function actionText(a) {
   const [name, detail] = action(a);
-  const label = a.url ? name + ' ' + pull(pullReference(a.url)) : name;
-  return label + ' · ' + detail;
+  return actionTitle(a,name) + ' · ' + detail;
 }
 
 export function reportText(r) {
@@ -148,29 +148,61 @@ function projectTable(r, projectName) {
       (other ? ' ' + dollars(other) + ' could not be matched to a project.' : ''));
 }
 
+function matchEvidence(r, item) {
+  return `<p>${[...item.pullUrls.map(url => link(r,url)),...item.threadIds.map(h)].join('<br>')}</p>`;
+}
+
+function actionEvidence(r, a) {
+  if (a.url) {
+    const pr = r.delivery.items.find(p => p.url === a.url);
+    return pr ? noteLine(pr.title) + pullEvidence(r, pr) : '';
+  }
+  if (a.kind === 'compare_work') return matchEvidence(r,a);
+  if (a.kind === 'inspect_slow_calls') {
+    const tool = r.performance.tools.find(t => t.tool === a.tool);
+    return tool ? noteLine(`${quantity(tool.slow,'slow call')} · ${quantity(tool.timed,'timed call')} · ${duration(tool.combinedMs)} combined`) : '';
+  }
+  const cost = a.kind === 'check_increase' ? a : r.costs.threads.find(t => t.threadId === a.threadId);
+  const time = r.performance.threads.find(t => t.threadId === a.threadId);
+  return noteLine([`Thread ${a.threadId}`, cost?.billedUsd != null && dollars(cost.billedUsd) + ' billed',
+    cost?.previousUsd != null && dollars(cost.previousUsd) + ' previous',
+    time?.timed && duration(time.combinedMs) + ' combined tool time'].filter(Boolean).join(' · '));
+}
+
+function reviewRow(r, a, projectName) {
+  const [name, detail] = action(a);
+  const description = a.kind === 'compare_work' ? matchName(a, projectName) :
+    [a.projectId && projectName(a.projectId),a.status === 'archived' && 'archived',detail].filter(Boolean).join(' · ');
+  const content = label(actionTitle(a,name),description);
+  const proof = actionEvidence(r,a);
+  return `<li class="${h(a.kind)}">${proof ? `<details><summary>${content}</summary>${proof}</details>` : content}</li>`;
+}
+
+function pullSummary({ items, omitted }) {
+  if (!items.length || omitted) return '';
+  const totals = new Map();
+  for (const { state } of items) totals.set(state,(totals.get(state) ?? 0) + 1);
+  const counts = Object.keys(states).filter(state => totals.has(state));
+  return heading('Pull requests',count(items.length) + ' linked') +
+    `<ul class="states">${counts.map(state => `<li class="${state}">${count(totals.get(state))} ${state}</li>`).join('')}</ul>`;
+}
+
 function weekly(r,projectName) {
   const { current, previous, delta:change, actions, omittedActions } = r.weekly;
-  const first = actions.map(a => {
-    const [name, detail] = action(a);
-    if (a.url) return `<li><strong>${h(name)} ${link(r,a.url)}</strong><span>${h(detail)}</span></li>`;
-    const description = a.kind === 'compare_work' ? matchName(a, projectName) :
-      [a.projectId && projectName(a.projectId),a.status === 'archived' && 'archived',detail].filter(Boolean).join(' · ');
-    const content = label(name, description);
-    return a.threadId && !r.demo ? `<li><details><summary>${content}</summary>${noteLine(a.threadId)}</details></li>` :
-      `<li>${content}</li>`;
-  }).join('');
+  const first = actions.map(a => reviewRow(r,a,projectName)).join('');
   const compare = (name,k,format) => (k === 'created' && !r.coverage.directoryComplete) ||
     (!['created','billedUsd'].includes(k) && r.coverage.timingComparison !== 'available') ? '' : `<tr><th scope="row">${h(name)}</th><td>${amount(current[k],format)}</td>
     <td>${amount(previous[k],format)}</td><td>${amount(change[k],n => delta(n,format))}</td></tr>`;
   const week = r.window.days === 7;
   const quiet = actions.length && !actions.some(a => a.kind === 'answer_request' || a.kind === 'inspect_failure');
-  return `<div class="overview"><div>${heading('To review',quiet ? 'No requests or failed threads' : '')}
+  return `<div class="overview"><div>${heading('To review',quiet ? 'No requests or failed threads' : count(actions.length + omittedActions))}
     ${first ? `<ul class="actions">${first}</ul>` : noteLine('No actions surfaced in this sample.')}${more(omittedActions,'action')}</div>
     <div>${heading('What changed')}<table class="compare" aria-label="Comparison with the previous period">
     <thead><tr><th scope="col">Metric</th><th scope="col">${week ? 'This week' : 'Current'}</th><th scope="col">Previous</th><th scope="col">Change</th></tr></thead>
     <tbody>${compare('Billed','billedUsd',dollars)}${compare('New threads','created',count)}${compare('Timed calls','timed',count)}
     ${compare('Grouped time','groupMs',duration)}${compare('Slow calls','slow',count)}</tbody></table>
-    ${noteLine(`Each period covers ${quantity(r.window.days,'day')}. Archived threads count toward billing only. The two periods can have different timing coverage.`)}</div></div>
+    ${noteLine(`Each period covers ${quantity(r.window.days,'day')}. Archived threads count toward billing only. The two periods can have different timing coverage.`)}
+    ${pullSummary(r.delivery)}</div></div>
     ${projectTable(r,projectName)}`;
 }
 
@@ -199,8 +231,9 @@ function delivery(r) {
   const list = items.map(p => {
     const detail = [p.title && pull(p),check(p),p.conflict && 'Merge conflict',
       p.dependsOn && 'After ' + pull(pullReference(p.dependsOn)),p.check].filter(Boolean).join(' · ');
+    const tone = p.conflict || p.checks === 'failed' ? 'warn' : p.state;
     return `<details><summary>${label(p.title || pull(p),detail)}
-      <b class="${p.state === 'unverified' || p.checks === 'failed' ? 'warn' : ''}">${h(states[p.state])}</b></summary>
+      <b class="${h(tone)}">${h(states[p.state])}</b></summary>
       ${pullEvidence(r,p)}</details>`;
   }).join('');
   const queue = r.githubOnly ? r.weekly.actions.filter(a => a.url).map(a => noteLine(actionText(a))).join('') : '';
@@ -247,8 +280,7 @@ function overlap(r, projectName) {
   const matches = o.items.map(i => {
     const text = [reasons[i.reason], i.threadCount && quantity(i.threadCount,'thread'),
       i.pullUrls.length && quantity(i.pullUrls.length,'pull request')].filter(Boolean);
-    return `<details><summary>${label(matchName(i,projectName),text.join(' · '))}</summary>
-      <p>${[...i.pullUrls.map(url => link(r,url)),...i.threadIds.map(h)].join('<br>')}</p></details>`;
+    return `<details><summary>${label(matchName(i,projectName),text.join(' · '))}</summary>${matchEvidence(r,i)}</details>`;
   }).join('');
   return heading('Possible duplicate work',count(o.candidates) + (o.candidates === 1 ? ' match' : ' matches')) +
     (matches ? noteLine('A shared file or title can be intentional. Compare the assignments before starting another run.') +
@@ -272,7 +304,7 @@ function coverage(r) {
 
 function viewControl([id,title,short], index) {
   const name = title.startsWith(short) ? title : title + ' (' + short + ')';
-  return `<input type="radio" name="view" id="${id}" aria-label="${name}"${index === 0 ? ' checked' : ''}>` +
+  return `<input type="radio" name="view" id="${id}" aria-label="${name}" aria-controls="${id}-view"${index === 0 ? ' checked' : ''}>` +
     `<label for="${id}"><span>${title}</span><span>${short}</span></label>`;
 }
 
@@ -309,24 +341,21 @@ function renderReport(r, home) {
   const name = home ? 'What shipped in Capy this week?' : r.githubOnly ? 'Pull request review' : week ? 'Your week in Capy' : 'Your Capy work report';
   const range = r.githubOnly ? 'GitHub' : dateRange(r.window);
   const nav = home
-    ? `<a href="${repo}">GitHub</a><a class="run" href="#start">Run your report</a>`
+    ? `<span>Interactive sample</span><a href="${repo}">GitHub</a><a class="run" href="#start">Run your report</a>`
     : `<span>${r.demo ? 'Sample data' : 'Private report'}</span>
       <a href="#coverage"${r.coverage.complete ? '' : ' class="warn"'}>${r.coverage.complete ? 'Coverage' : 'Partial coverage'}</a>`;
-  const intro = home ? `<div class="intro"><h1>${name}</h1>
-      <p>Hitch connects your agents’ work to pull requests and billed costs. Try the report below to see which changes need a review.</p></div>
-      <div class="example"><strong>Interactive sample</strong><span>Fictional projects · ${h(range)}</span></div>`
-    : `<div class="head"><h1>${name}</h1><span>${h(range)}</span></div>`;
+  const intro = home ? '<p class="intro">Hitch connects your agents’ work to pull requests and billed costs. Try the report below to see which changes need a review.</p>' : '';
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <meta http-equiv="Content-Security-Policy" content="${h(reportPolicy)}"><meta name="referrer" content="no-referrer">
     ${home ? '<meta name="description" content="Try a weekly Capy report. See billed costs, blocked pull requests and slow tools across your projects.">' : ''}
     <title>${name} · Hitch</title><style>${reportStyle}</style></head><body${home ? ' class="home"' : ''}>
     <header><span class="brand">${reportMark()}Hitch</span>${nav}</header>
-    <main>${intro}
+    <main><div class="head"><h1>${name}</h1><span>${home ? 'Fictional projects · ' : ''}${h(range)}</span></div>${intro}
     <p class="scope">${r.githubOnly ? h(summary(r)) :
       h([r.projects.length && quantity(r.projects.length,'project'), summary(r)].filter(Boolean).join(' · '))}</p>
     ${r.demo ? '' : noteLine(evidence(r))}
     <div role="radiogroup" aria-label="Report view" class="tabs">
     ${views.map(viewControl).join('')}</div>
-    ${views.map(([id,title,,render]) => `<section aria-label="${title}" class="${id}">${render(r,projectName)}</section>`).join('')}
+    ${views.map(([id,title,,render]) => `<section id="${id}-view" aria-label="${title}" class="${id}">${render(r,projectName)}</section>`).join('')}
     ${home ? start : ''}</main>${coverage(r)}</body></html>`;
 }
