@@ -6,6 +6,10 @@ Each install has its own Worker and its own D1 database. Everything Hitch must r
 
 ## Is it working?
 
+Ask your client for `tools/list`, then call `bridge_doctor` if it appears. The tool makes one Capy project-list read and reports a count, access mode and server version. It checks storage and encryption when configured. It returns no project names, credentials or upstream error bodies. A readable first page does not establish access to every thread or billing record.
+
+To check a stale connection, pass `expectedVersion` and the actual names from the client's `tools/list` as `clientTools`. Review `missingFromClient` and `fixes`. An omitted client list leaves the comparison unknown. Refresh the tools or reconnect if needed. A read-only connection always has Doctor. A write-enabled connection gets it with reports or work overview. Older builds may have only `bridge_status`.
+
 `GET /health` answers 200 with `"status":"ok"` while Hitch is working, and 503 with the reasons under `problems` while it is not. The answer is kept for 30 seconds. The `bridge_status` tool shows the same under `health`.
 
 Two kinds of failure look different from outside:
@@ -23,7 +27,7 @@ Three pages sit behind your Cloudflare Access application and admit only `OWNER_
 
 ### Connections (`/approve`)
 
-Approve a sign-in, see what is connected and revoke a connection.
+Approve a sign-in, see what is connected and revoke a connection. Check the access label for each connection. **Writes paused** means that turning off the read-only setting restores this connection's write access. **Read-only** stays read-only. Revoke any connection you no longer recognize.
 
 **Approving takes two steps.** Enter the pairing code from the client's sign-in page, or press that page's button. The review then shows the request behind the code: the app, the ChatGPT connector id or callback address, when it started and how many other sign-ins are waiting. The full callback address, client id and start time are under Technical details. Choose the profile if there are several, then confirm. Nothing is approved until you confirm.
 
@@ -79,7 +83,10 @@ If Capy holds a message while device access is pending, Hitch marks the write as
 
 ## Read limits
 
-- **Work reports.** `CAPY_REPORTS_ENABLED` adds `bridge_work_report` and the public, fictional `/demo`. No change to D1 or the schedule is needed for reports. With reports on, `bridge_status` lists the tool and server version under `reports`. If the client still has an old list, refresh its tools and start a new chat. A status response shows configuration. To test a read, request one project with `limit: 1` and `pages: 1`, then check the returned window and coverage. See [limits and continuation](reports.md#check-coverage).
+- **Work reports.** `CAPY_REPORTS_ENABLED` adds `bridge_work_report` and the public, fictional `/demo`. The default report requires no D1 change or schedule. With reports on, `bridge_status` lists the tool and server version under `reports`. If the client still has an old list, refresh its tools and start a new chat. A status response shows configuration. To test a read, request one project with `limit: 1` and `pages: 1`, then check the returned window and coverage. See [limits and continuation](reports.md#check-coverage).
+
+- **Report progress.** Enable `CAPY_REPORT_CACHE_ENABLED` only with reports, the private encryption key and the table in `0010-read-positions.sql`. The table is already in `schema.sql`. A caller must request `resume: true`. Encrypted checkpoints expire after 14 days. Inspect `coverage.cache` for rejected, unavailable or oversized entries. Disabled caching leaves existing rows to expire. Read the [storage details](../SECURITY.md#what-is-stored).
+- **Billing and request limits.** `fullCosts: true` raises the missing-thread lookup limit from ten to 64. A large report can exceed the [Worker subrequest limit](https://developers.cloudflare.com/workers/platform/limits/) on the Free plan. Start with one project and low `limit` and `pages` values. Run a deep scan locally when you need more coverage.
 
 The [optional tools](../INSTALL.md#optional-read-tools) run on request. They do not change the watch list or start a background task.
 
@@ -146,16 +153,18 @@ The [migration test](../tests/dot2-migration.test.mjs) applies the historical Do
 
 ## Rolling back
 
+**Before moving to any version earlier than 0.3.0**, stop new sign-ins and revoke read-only connections. Account for pending sign-ins, authorization codes and paused write grants. Older code does not recognize `HITCH_READ_ONLY` or read-only approvals. Keep the old version offline if you cannot enforce the same permissions. A restricted key at Capy provides an independent limit.
+
 1. In the Cloudflare dashboard, open the Worker, then Deployments. Choose the previous version and deploy it at 100%. Settings and the database are not touched.
 2. Check that `/health` answers 200.
 
 Roll back only to a version built for the same database schema. After any upload, the version before it can keep answering requests for about a minute.
 
-Rolling back to v0.1.2 is safe. It ignores the newer `renew_sub:` records, so it cannot report lapses that only those records know about. After rolling forward, a subscription you removed on purpose during the rollback may show `subscription_lapsed`. Unsubscribe again through its original connection to clear it.
+Version 0.1.2 also ignores the newer `renew_sub:` records, so it cannot report lapses that only those records know about. After rolling forward, a subscription you removed on purpose during the rollback may show `subscription_lapsed`. Unsubscribe again through its original connection to clear it.
 
 ## Compatibility
 
-**Capy.** This version is pinned to the Capy API description fetched on 2026-12-26 and covers the parts of [Capy 0.14](https://capy.ai/changelog/0.14.0) used for conversations and handoffs. [contracts/PROVENANCE.md](../contracts/PROVENANCE.md) has the pins. When Capy publishes a newer description, `--fetch` stops until a release is qualified against it. A build pinned to an older description needs a matching local copy.
+**Capy.** This version is pinned to the Capy API description fetched on 2026-12-27 and covers the parts of [Capy 0.14](https://capy.ai/changelog/0.14.0) used for conversations and handoffs. [contracts/PROVENANCE.md](../contracts/PROVENANCE.md) has the pins. When Capy publishes a newer description, `--fetch` stops until a release is qualified against it. A build pinned to an older description needs a matching local copy.
 
 **Clients.**
 
@@ -169,7 +178,9 @@ Event subscriptions, wakes and changes to the thread watch list are offered to C
 
 ## What has been verified
 
-`npm run verify` proves the code against stand-ins. The tests use synthetic Capy responses and a local stand-in for D1. The smoke test runs the compiled `dist/worker.js` in Node with in-memory SQLite, an ephemeral signing key and a mock for Cloudflare Access. It checks anonymous denial, two-step approval and PKCE, ChatGPT JSON and Claude event-stream responses, tool visibility, an idle scheduler tick and client suspension. A pass does not establish hosted behaviour, live Capy access or wake delivery.
+The 0.3.0 compiled Worker tests exercise read-only sign-in, tool lists, refused writes, Doctor and report resumption through both ChatGPT and Claude request formats. These are local tests with synthetic accounts. Live results below apply only to the listed builds.
+
+`npm run verify` checks the code against stand-ins. The tests use synthetic Capy responses and a local stand-in for D1. The smoke test runs the compiled `dist/worker.js` in Node with in-memory SQLite, an ephemeral signing key and a mock for Cloudflare Access. It checks anonymous denial, two-step approval and PKCE, ChatGPT JSON and Claude event-stream responses, tool visibility, an idle scheduler tick and client suspension. A pass does not establish hosted behaviour, live Capy access or wake delivery.
 
 | Date (2026) | What was checked | What it did not cover |
 |---|---|---|

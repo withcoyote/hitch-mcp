@@ -11,6 +11,8 @@
   "vars": {
     // Lowercase, at most 32 characters. Choose once and never rename on a running install.
     "TARGET": "example-agent",
+    // New grants stay read-only. A writer needs an explicit change and a new approval.
+    "HITCH_READ_ONLY": "true",
     "ACTOR_ID": "user_EXAMPLE",
     // Empty accepts no callback destination.
     "CALLBACK_HOSTS": "",
@@ -26,6 +28,8 @@
     // "CAPY_CATCH_UP_ENABLED": "true"
     // Enable read-only work reports and the synthetic demo at /demo.
     // "CAPY_REPORTS_ENABLED": "true"
+    // Optional encrypted report progress. Apply migration 0010 on older databases.
+    // "CAPY_REPORT_CACHE_ENABLED": "true"
     // "RESOURCE_PLANNING_ENABLED": "true"
     // "CAPY_DOCK_READS_ENABLED": "true"
     // Optional execution targets for unrestricted connections. Add a comma after the previous active

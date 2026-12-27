@@ -1,6 +1,12 @@
 const text = new TextEncoder();
 
-const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+function b64(bytes) {
+  const data = new Uint8Array(bytes);
+  let raw = '';
+  // Large encrypted reports exceed the engine's function argument limit.
+  for (let i = 0; i < data.length; i += 16384) raw += String.fromCharCode(...data.subarray(i, i + 16384));
+  return btoa(raw);
+}
 export const unb64 = value => Uint8Array.from(atob(value), c => c.charCodeAt(0));
 export const b64url = bytes => b64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 export const randomToken = (bytes = 32) => b64url(crypto.getRandomValues(new Uint8Array(bytes)));
@@ -27,6 +33,11 @@ function sealingKey(encoded) {
   SEALING_KEYS.set(encoded, key);
   key.catch(() => { if (SEALING_KEYS.get(encoded) === key) SEALING_KEYS.delete(encoded); });
   return key;
+}
+
+export async function canSeal(encoded) {
+  try { await sealingKey(encoded); return true; }
+  catch { return false; }
 }
 
 // The row id is bound in as associated data, so a sealed value cannot be moved to another row.

@@ -1,6 +1,7 @@
 // A small OAuth 2.1 authorization server for one MCP resource.
 // A sign-in is approved by pairing code, either on the owner's page behind Cloudflare Access (approve.mjs)
 // or by a row update that only someone with access to the Cloudflare account can make.
+import { readOnlyInstall } from './access-mode.mjs';
 import { b64url, boundedText, randomToken, sha256, sha256hex } from './crypto.mjs';
 import { allIdentityEnvironments, environmentForGrantIdentity, identityEnabled, identityId, resolveProfile } from './identities.mjs';
 import { escapeHtml } from './html.mjs';
@@ -169,11 +170,12 @@ export function privacyNotice(env, profile = null, asked = false) {
     try { const url = new URL(address); if (url.protocol === 'https:' && !url.username && !url.password) link = url.href; } catch { /* absent */ }
   }
   const named = typeof contact === 'string' && contact.length > 0 && contact.length <= 200 && !/[\u0000-\u001f\u007f]/.test(contact) ? contact.trim() : '';
+  const access = readOnlyInstall(env) ? 'read Capy data only' : 'read and change Capy data';
   return 'Before you approve: this connector is run by its operator' + (named ? ' (' + html(named) + ')' : '') + ', not by Capy or by the app you are connecting. ' +
     'Starting this sign-in has already stored a pending request here (a pairing code and the app\'s sign-in details). It expires after ten minutes and is deleted at a later clean-up. ' +
-    (profile ? (asked ? 'Approving the connection you asked for' : 'Approving') + ' lets that app read and change Capy data as <strong>' + html(profile.name) + '</strong>, in ' + reachOf(profile.projectIds) + '. '
-      : env && choices(env).length > 1 ? 'Approving lets that app read and change Capy data as the connection the owner chooses, in the projects that connection can reach. '
-      : 'Approving lets that app read and change Capy data with the operator\'s Capy API key, in every project that key can reach. ') +
+    (profile ? (asked ? 'Approving the connection you asked for' : 'Approving') + ' lets that app ' + access + ' as <strong>' + html(profile.name) + '</strong>, in ' + reachOf(profile.projectIds) + '. '
+      : env && choices(env).length > 1 ? 'Approving lets that app ' + access + ' as the connection the owner chooses, in the projects that connection can reach. '
+      : 'Approving lets that app ' + access + ' with the operator\'s Capy API key, in every project that key can reach. ') +
     (link ? '<a href="' + html(link) + '" rel="noopener noreferrer">Read the operator\'s privacy notice</a> first.'
       : 'The operator has not published a privacy notice for this connector.');
 }
@@ -237,7 +239,7 @@ export async function authorize(request, env, now = Date.now()) {
     const chosen = asked.length === 1 && profiles.find(profile => identityId(profile) === asked[0]);
     requested = (chosen && resolveProfile(env, asked[0])) || null;
   }
-  const id = randomToken(18), browser = randomToken(32);
+  const id = (readOnlyInstall(env) ? 'read_' : '') + randomToken(18), browser = randomToken(32);
   const code = [...crypto.getRandomValues(new Uint8Array(8))].map(b => PAIRING[b % 32]).join('');
   const browserHash = await sha256hex(browser);
   // An approved, unexpired request never makes room for another request. The insert checks the cap

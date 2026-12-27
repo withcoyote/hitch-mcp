@@ -7,7 +7,9 @@ import { definitions, Refused, status, subscribe, unsubscribe } from './events.m
 import { boundedText } from './crypto.mjs';
 import { unauthorized } from './oauth.mjs';
 import { CapyError } from './capy.mjs';
-import { capyOperation, capyTools, failure, offered } from './capytools.mjs';
+import { accessMode, readOnly } from './access-mode.mjs';
+import { doctor } from './doctor.mjs';
+import { capyOperation, capyTools, failure, isCapyRead, offered } from './capytools.mjs';
 import { addWatch, removeWatch, watches } from './threads.mjs';
 import { crewTools } from './crew.mjs';
 import { crewStatus } from './crew-status.mjs';
@@ -55,6 +57,8 @@ const bridgeTools = [
       const result = { ...events, health_scope: 'legacy_capy_events', crew, readiness };
       // An older client catalog can still see that it needs a refresh.
       if (env.CAPY_REPORTS_ENABLED === 'true') result.reports = { tool: workReport.name, version: pkg.version };
+      result.access = accessMode(env, grant);
+      result.hitch = { version: pkg.version, doctor: diagnosticsEnabled(env, grant) ? 'bridge_doctor' : null };
       return result;
     } },
   { name: 'bridge_thread_watch_list', description: 'List the Capy threads this bridge watches for tags of the agent.',
@@ -73,6 +77,11 @@ const bridgeTools = [
   }
 } }));
 
+// Select trusted read implementations on the server. Client hints cannot authorize an operation.
+const BRIDGE_READS = new Set(['bridge_status', 'bridge_thread_watch_list', 'bridge_work_report', 'bridge_attention_inbox',
+  'bridge_recent_messages', 'bridge_thread_progress', 'bridge_work_preflight', 'bridge_workload_estimate',
+  'bridge_model_readiness', 'bridge_find_automations', 'bridge_automation_run_evidence', 'bridge_message_receipt_check',
+  'capy_usage_overview', 'capy_usage_series', 'capy_usage_balance']);
 const WATCH_CHANGES = new Set(['bridge_thread_watch_add', 'bridge_thread_watch_remove']);
 const REASONS = new Set(['unknown_event', 'invalid_subscription_arguments', 'unsupported_delivery', 'invalid_signing_secret', 'callback_destination_blocked',
   'challenge_failed', 'admission_cap_reached', 'invalid_unsubscribe_arguments', 'unknown_target', 'unsupported_scope', 'unknown_tool', 'unclassified',
@@ -80,6 +89,8 @@ const REASONS = new Set(['unknown_event', 'invalid_subscription_arguments', 'uns
 
 // Tool failures that are Capy's answer (or no answer), which the owner's log records. Other failures are the caller's.
 const CAPY_FAILURES = new Set(['upstream_http_error', 'transport_error', 'response_unreadable', 'response_too_large']);
+const diagnosticsEnabled = (env, grant) => readOnly(env, grant) || env.CAPY_WORK_OVERVIEW_ENABLED === 'true' || env.CAPY_REPORTS_ENABLED === 'true';
+
 function server(env, grant, client, ctx, diagnostic, origin) {
   // JSON-RPC refusals can have HTTP status 200. Record only fixed labels at their source.
   const refused = (code, message, reason) => {
@@ -88,20 +99,23 @@ function server(env, grant, client, ctx, diagnostic, origin) {
     return new ProtocolError(code, message, { reason });
   };
   // A write this Worker has not switched on is not listed, and calling it is the same as calling a tool that does not exist.
-  const ordinaryTools = guardedCapyTools(env, capyTools.filter(tool => offered(env, tool.name)));
-  const continuity = continuityTools(env, ordinaryTools);
+  const limited = readOnly(env, grant), eventsEnabled = !limited && client === 'chatgpt';
+  const ordinaryTools = guardedCapyTools(env, capyTools.filter(tool => offered(env, tool.name) && (!limited || isCapyRead(tool.name))));
+  const continuity = limited ? [] : continuityTools(env, ordinaryTools);
   // Watching a thread only matters to a client that can subscribe to wakes, so only that client may change the list.
   const ownTools = bridgeTools.filter(tool => client === 'chatgpt' || !WATCH_CHANGES.has(tool.name));
   const planning = resourcePlanningTools(env);
   const overview = env.CAPY_WORK_OVERVIEW_ENABLED === 'true'
     ? [env.CAPY_CATCH_UP_ENABLED === 'true' ? catchUpInbox : attentionInbox, recentMessages, threadProgress, workPreflight(env, planning[0])] : [];
   const reports = env.CAPY_REPORTS_ENABLED === 'true' ? [workReport] : [];
-  const tools = [...ownTools, ...ordinaryTools, ...workEvidenceTools, ...inspectionTools, ...overview, ...reports, ...continuity, ...crewTools(env), ...connectionDelegationTools(env),
+  const available = [...ownTools, ...ordinaryTools, ...workEvidenceTools, ...inspectionTools, ...overview, ...reports, ...continuity, ...crewTools(env), ...connectionDelegationTools(env),
     ...(client === 'chatgpt' ? chatRoutingTools(env) : []), ...planning, ...usageTools(env),
     ...(!restrictedIdentity(env) ? workspaceAgentTools(env) : []), ...profileTools(env),
     ...ownershipTools(env, (e, g, reference) => resolveWorkResource(e, reference)), ...workFeedbackTools(env)];
+  const tools = limited ? available.filter(t => t.annotations.readOnlyHint && (isCapyRead(t.name) || BRIDGE_READS.has(t.name))) : available;
+  if (diagnosticsEnabled(env, grant)) tools.push(doctor(pkg.version, tools));
   const mcp = new Server({ name: 'capy-wake-bridge', version: pkg.version, icons: serverIcons(origin) },
-    { capabilities: { tools: { listChanged: false }, ...(client === 'chatgpt' ? { events: {} } : {}) }, jsonSchemaValidator: validator,
+    { capabilities: { tools: { listChanged: false }, ...(eventsEnabled ? { events: {} } : {}) }, jsonSchemaValidator: validator,
       ...(continuity.length ? { instructions: continuityInstructions(continuity) } : {}) });
   mcp.setRequestHandler('tools/list', () => ({ tools: tools.map(({ run, ...tool }) => tool) }));
   // Only a tool on the list can be called, and only with input that fits its schema.
@@ -149,7 +163,7 @@ function server(env, grant, client, ctx, diagnostic, origin) {
       throw refused(-32603, 'Event request failed', 'unclassified');
     }
   };
-  if (client === 'chatgpt') {
+  if (eventsEnabled) {
     mcp.setRequestHandler('events/list', { params: object, result: object }, async () => ({ events: [...definitions(), ...(env.DOT_ROUTING_ENABLED === 'true' ? [crewEventDefinition] : [])] }));
     mcp.setRequestHandler('events/subscribe', { params: object, result: object }, guarded((e, g, p) => p.name === CREW_EVENT ? subscribeCrew(e, g, p) : subscribe(e, g, p)));
     mcp.setRequestHandler('events/unsubscribe', { params: object, result: object }, guarded((e, g, p) => p.name === CREW_EVENT || p.id?.startsWith?.('crewsub_') ? unsubscribeCrew(e, g, p) : unsubscribe(e, g, p)));

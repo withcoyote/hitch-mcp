@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0 · Unreleased
+
+- Start with a read-only connection. The approval page shows whether an existing connection is read-only, has writes enabled or has writes paused. See [permissions and upgrades](INSTALL.md#connection-permissions).
+- Run `node bin/hitch.mjs doctor` locally or ask `bridge_doctor` to check a connection. Check public pull requests with `report --public-pr` without a login.
+- [Resume reports](docs/reports.md#resume-a-weekly-report) with optional encrypted progress. Check the coverage before comparing tool time across weeks. Match more charges to archived work in both periods.
+- Add failed checks, conflicts, dependent reviews, overlapping work and spending increases to [What needs me?](docs/guide.md#what-needs-me).
+- Build an interactive homepage from fictional data. The release CLI contains no deployment configuration.
+- [Qualify the December 27 Capy API description](contracts/PROVENANCE.md#2026-12-27-qualification). The new permission refusal reason changes no requests or permissions. Both source and generated hashes remain required.
+
 ## 0.2.1 · 26 December 2026
 
 - Compare active threads, billed usage, tool time and slow calls by project in the [weekly report](docs/reports.md). Projects with the same name now show a short ID.

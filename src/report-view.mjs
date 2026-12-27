@@ -1,9 +1,10 @@
 import { escapeHtml as h } from './html.mjs';
 import { reportMark } from './layout.mjs';
+import { demoReport } from './report-demo.mjs';
 import { reportStyle } from './report-style.mjs';
 import { pullReference } from './work-report.mjs';
 
-export const reportPolicy = "default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'sha256-UkPgMu+EMIeT/Guo0zfgWGElsiAUvFhrn8HdGlgOYkE='";
+export const reportPolicy = "default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'sha256-4qIBbfgpdk17nK/IvJJISymSImPxvX/VwNapbIerfHM='";
 const dollars = n => n == null ? 'Unknown' : n > 0 && n < 0.01 ? '<$0.01' : '$' + n.toFixed(2);
 const delta = (n, format = String) => n == null ? 'Unknown' : (n < 0 ? '−' : n > 0 ? '+' : '') + format(Math.abs(n));
 const duration = n => n == null ? 'Unknown' : n < 1000 ? Math.round(n) + ' ms' : n < 60000 ? +(n / 1000).toFixed(1) + ' s' :
@@ -15,11 +16,25 @@ const reasons = { same_title:'Similar titles', same_issue:'Same issue', same_pul
 const states = { open:'Open', draft:'Draft', closed:'Closed', unverified:'Unverified', merged:'Merged', deployed:'Deployed', verified:'Verified' };
 const period = r => r.window.from.slice(0,10) + ' to ' + r.window.to.slice(0,10) + ' UTC';
 const summary = r => r.githubOnly ? 'Only supplied pull requests were checked.' :
-  `${quantity(r.coverage.threads,'active thread')} · ${count(r.coverage.sampled)} of ${quantity(r.coverage.eligible,'transcript')} sampled`;
+  `${quantity(r.coverage.threads,'active thread')} · ${count(r.coverage.completed)} of ${quantity(r.coverage.eligible,'transcript')} complete` +
+  (r.coverage.sampled > r.coverage.completed ? ` · ${count(r.coverage.sampled)} sampled` : '');
+function evidence(r) {
+  const c = r.coverage;
+  if (r.githubOnly) return '';
+  const lines = [];
+  if (c.projectsEligible) lines.push(`Sampled ${c.projectsSampled} of ${quantity(c.projectsEligible,'eligible project')}.`);
+  if (c.pagesRead !== undefined) lines.push(`${quantity(c.pagesRead,'page')} read, ${count(c.pagesReused)} reused.`);
+  if (c.cache?.unavailable || c.cache?.rejected || c.cache?.tooLarge) lines.push('Some saved progress was unavailable. Check cache status before resuming.');
+  if (c.timingComparison !== 'available') lines.push('Timing comparison withheld (' + plain(c.timingComparison) + ').');
+  else lines.push(`Threads with timings · ${count(c.timedThreads)} this period, ${count(c.previousTimedThreads)} last period.`);
+  return lines.join(' ');
+}
 const pull = p => p.repo + ' #' + p.number;
 const title = t => t.title || t.threadId;
 const check = p => p.checks === 'none' ? 'No checks reported' : p.checks ? 'Checks ' + p.checks : p.reason ? plain(p.reason) : '';
 const warnings = {
+  time_budget:'The report reached its time limit.',
+  page_budget:'The report reached its page limit.',
   page_limit:'More messages available. Continue with this thread and cursor',
   link_limit:'Some pull request links or thread references exceed the display limit.',
   sample_limit:'The timing and link sample covers only part of the directory.',
@@ -41,18 +56,30 @@ function action(a) {
   switch (a.kind) {
     case 'answer_request': return ['Answer a request', title(a)];
     case 'inspect_failure': return ['Check a failed thread', title(a)];
-    case 'review_pull': return ['Review ' + pull(pullReference(a.url)), 'Reported checks passed. The pull request is open.'];
+    case 'fix_pull': return ['Fix',
+      [a.draft && 'Draft',a.conflict && 'Merge conflict',a.checks === 'failed' && 'Checks failed'].filter(Boolean).join(' · ')];
+    case 'wait_for_pull': return ['Hold', 'Review ' + pull(pullReference(a.dependsOn)) + ' first.'];
+    case 'review_pull': return ['Review', 'Checks passed' +
+      (a.unblocks ? ' · ' + quantity(a.unblocks,'dependent pull request') : '')];
     case 'compare_work': return ['Compare overlapping work', a.key];
     case 'check_increase': return ['Check a ' + dollars(a.deltaUsd) + ' increase', title(a)];
     case 'inspect_slow_calls': return ['Inspect ' + a.tool + ' calls', duration(a.slowMs) + ' in calls over 10 seconds'];
   }
 }
 
+function actionText(a) {
+  const [name, detail] = action(a);
+  const label = a.url ? name + ' ' + pull(pullReference(a.url)) : name;
+  return label + ' · ' + detail;
+}
+
 export function reportText(r) {
   const { weekly:w, performance:p, delivery:d, costs:c, overlap:o } = r;
   const lines = [r.demo ? 'Hitch · Sample data' : 'Hitch · Work report', summary(r)];
-  if (!r.githubOnly) lines.push('', (r.window.days === 7 ? 'Weekly review' : 'Work review') + ' · ' + period(r), ...w.actions.map(a => action(a).join(' · ')),
-    'New threads ' + w.current.created + ' · previous ' + w.previous.created);
+  if (!r.githubOnly) lines.push(evidence(r), '', (r.window.days === 7 ? 'Weekly review' : 'Work review') + ' · ' + period(r));
+  lines.push(...w.actions.map(actionText));
+  if (!r.githubOnly) lines.push(r.coverage.directoryComplete ?
+    'New threads ' + w.current.created + ' · previous ' + w.previous.created : 'Thread directory incomplete.');
   lines.push('', 'Delivery', ...d.items.map(i => [states[i.state],i.url,check(i),i.check,i.merge ?? i.head].filter(Boolean).join(' · ')));
   if (!d.items.length) lines.push('No linked pull requests in the sample.');
   if (!r.githubOnly) lines.push(...d.unlinked.map(t => 'No PR in sample · ' + title(t)),
@@ -124,15 +151,16 @@ function projectTable(r, projectName) {
 function weekly(r,projectName) {
   const { current, previous, delta:change, actions, omittedActions } = r.weekly;
   const first = actions.map(a => {
-    if (a.kind === 'review_pull') return `<li><strong>Review ${link(r,a.url)}</strong><span>Open · checks passed</span></li>`;
     const [name, detail] = action(a);
+    if (a.url) return `<li><strong>${h(name)} ${link(r,a.url)}</strong><span>${h(detail)}</span></li>`;
     const description = a.kind === 'compare_work' ? matchName(a, projectName) :
       [a.projectId && projectName(a.projectId),a.status === 'archived' && 'archived',detail].filter(Boolean).join(' · ');
     const content = label(name, description);
     return a.threadId && !r.demo ? `<li><details><summary>${content}</summary>${noteLine(a.threadId)}</details></li>` :
       `<li>${content}</li>`;
   }).join('');
-  const compare = (name,k,format) => `<tr><th scope="row">${h(name)}</th><td>${amount(current[k],format)}</td>
+  const compare = (name,k,format) => (k === 'created' && !r.coverage.directoryComplete) ||
+    (!['created','billedUsd'].includes(k) && r.coverage.timingComparison !== 'available') ? '' : `<tr><th scope="row">${h(name)}</th><td>${amount(current[k],format)}</td>
     <td>${amount(previous[k],format)}</td><td>${amount(change[k],n => delta(n,format))}</td></tr>`;
   const week = r.window.days === 7;
   const quiet = actions.length && !actions.some(a => a.kind === 'answer_request' || a.kind === 'inspect_failure');
@@ -169,12 +197,14 @@ function pullEvidence(r,p) {
 function delivery(r) {
   const { items, omitted, unlinked, omittedUnlinked } = r.delivery;
   const list = items.map(p => {
-    const detail = [p.title && pull(p),check(p),p.check].filter(Boolean).join(' · ');
+    const detail = [p.title && pull(p),check(p),p.conflict && 'Merge conflict',
+      p.dependsOn && 'After ' + pull(pullReference(p.dependsOn)),p.check].filter(Boolean).join(' · ');
     return `<details><summary>${label(p.title || pull(p),detail)}
       <b class="${p.state === 'unverified' || p.checks === 'failed' ? 'warn' : ''}">${h(states[p.state])}</b></summary>
       ${pullEvidence(r,p)}</details>`;
   }).join('');
-  return heading('Pull requests',count(items.length + omitted) + ' linked') +
+  const queue = r.githubOnly ? r.weekly.actions.filter(a => a.url).map(a => noteLine(actionText(a))).join('') : '';
+  return heading('Pull requests',count(items.length + omitted) + ' linked') + queue +
     (list ? noteLine('Verified means a production deployment and a later successful check on the same commit.') +
       list + more(omitted,'link') : noteLine('No pull requests found in the sample.')) +
     (unlinked.length ? `<details class="extra"><summary>${label('Threads without a linked pull request')}<b>${count(unlinked.length + omittedUnlinked)}</b></summary>
@@ -190,6 +220,7 @@ function costs(r, projectName) {
   const projects = c.projects.map(p => `<div class="line">${label(projectName(p.projectId))}${meter(p.billedUsd,c.billedUsd)}<b>${h(dollars(p.billedUsd))}</b></div>`).join('');
   const unmatched = c.unattributedUsd ? `<div class="line">${label('Unmatched charges')}<b>${h(dollars(c.unattributedUsd))}</b></div>` : '';
   return `<div class="split"><div>${heading('By project')}${total}${projects}${unmatched}
+    ${c.archiveLookup?.candidates ? noteLine(`${c.archiveLookup.matched} billed threads matched outside the active list. Checked ${c.archiveLookup.attempted} of ${c.archiveLookup.candidates} candidates across both periods.`) : ''}
     ${noteLine('Billed USD excludes subscription reference prices. Recent totals can change.')}</div>
     <div>${heading('By thread', 'Change / Billed')}${threads || noteLine(c.billedUsd === null ? plain(c.state) : 'No named charges.')}${more(c.omittedThreads,'thread')}</div></div>`;
 }
@@ -247,10 +278,27 @@ function viewControl([id,title,short], index) {
 
 function dateRange({from, to}) {
   const dates = new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
-  return dates.formatRange(new Date(from),new Date(Date.parse(to) - 1));
+  return dates.formatRange(new Date(from),new Date(Date.parse(to) - 1)).replaceAll('\u2009',' ');
 }
 
-export function reportHtml(r) {
+const repo = 'https://github.com/withcoyote/hitch-mcp';
+const start = `<aside id="start" tabindex="-1"><h2>Run your own report</h2>
+  <p>Use Node.js 22.13 or newer. These commands run on your computer. The first check works without an account.</p>
+  <pre><code>git clone ${repo}.git
+cd hitch-mcp
+node bin/hitch.mjs doctor</code></pre>
+  <p>To check a public pull request, replace the example URL. Hitch sends the repository name and PR number to GitHub.</p>
+  <pre><code>node bin/hitch.mjs report --public-pr https://github.com/example/shop/pull/42</code></pre>
+  <p>For your own Capy projects, set <code>CAPY_API_KEY</code> in your local environment. Keep the key and report private.</p>
+  <pre><code>node bin/hitch.mjs report --all --html ../week.html</code></pre>
+  <p><a href="${repo}/blob/main/docs/reports.md">Report guide</a> · <a href="${repo}/blob/main/INSTALL.md">Connect ChatGPT or Claude</a></p>
+</aside>`;
+
+// No arguments or environment on the public path. Only the offline fixture can reach it.
+export const homepage = () => renderReport(demoReport(), true);
+export const reportHtml = report => renderReport(report, false);
+
+function renderReport(r, home) {
   const projectName = projectNames(r.projects);
   const week = r.window.days === 7;
   const views = [
@@ -258,19 +306,27 @@ export function reportHtml(r) {
     ['delivery','Delivery','PRs',delivery],['costs','Costs','Costs',costs],
     ['performance','Performance','Tools',performance],['overlap','Overlap','Overlap',overlap]
   ].filter(([key]) => !r.githubOnly || key === 'delivery' || key === 'overlap');
-  const name = r.githubOnly ? 'Pull request review' : week ? 'Your week in Capy' : 'Your Capy work report';
+  const name = home ? 'What shipped in Capy this week?' : r.githubOnly ? 'Pull request review' : week ? 'Your week in Capy' : 'Your Capy work report';
   const range = r.githubOnly ? 'GitHub' : dateRange(r.window);
+  const nav = home
+    ? `<a href="${repo}">GitHub</a><a class="run" href="#start">Run your report</a>`
+    : `<span>${r.demo ? 'Sample data' : 'Private report'}</span>
+      <a href="#coverage"${r.coverage.complete ? '' : ' class="warn"'}>${r.coverage.complete ? 'Coverage' : 'Partial coverage'}</a>`;
+  const intro = home ? `<div class="intro"><h1>${name}</h1>
+      <p>Hitch connects your agents’ work to pull requests and billed costs. Try the report below to see which changes need a review.</p></div>
+      <div class="example"><strong>Interactive sample</strong><span>Fictional projects · ${h(range)}</span></div>`
+    : `<div class="head"><h1>${name}</h1><span>${h(range)}</span></div>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <meta http-equiv="Content-Security-Policy" content="${h(reportPolicy)}"><meta name="referrer" content="no-referrer">
-    <title>${name} · Hitch</title><style>${reportStyle}</style></head><body>
-    <header><span class="brand">${reportMark()}Hitch</span><span>${r.demo ? 'Sample data' : 'Private report'}</span>
-    <a href="#coverage"${r.coverage.complete ? '' : ' class="warn"'}>${r.coverage.complete ? 'Coverage' : 'Partial coverage'}</a></header>
-    <main><div class="head"><h1>${name}</h1><span>${h(range)}</span></div>
+    ${home ? '<meta name="description" content="Try a weekly Capy report. See billed costs, blocked pull requests and slow tools across your projects.">' : ''}
+    <title>${name} · Hitch</title><style>${reportStyle}</style></head><body${home ? ' class="home"' : ''}>
+    <header><span class="brand">${reportMark()}Hitch</span>${nav}</header>
+    <main>${intro}
     <p class="scope">${r.githubOnly ? h(summary(r)) :
-      h([r.projects.length && quantity(r.projects.length,'project'), quantity(r.coverage.threads,'active thread'),
-        count(r.coverage.sampled) + '/' + quantity(r.coverage.eligible,'transcript')].filter(Boolean).join(' · '))}</p>
+      h([r.projects.length && quantity(r.projects.length,'project'), summary(r)].filter(Boolean).join(' · '))}</p>
+    ${r.demo ? '' : noteLine(evidence(r))}
     <div role="radiogroup" aria-label="Report view" class="tabs">
     ${views.map(viewControl).join('')}</div>
     ${views.map(([id,title,,render]) => `<section aria-label="${title}" class="${id}">${render(r,projectName)}</section>`).join('')}
-    </main>${coverage(r)}</body></html>`;
+    ${home ? start : ''}</main>${coverage(r)}</body></html>`;
 }

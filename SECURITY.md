@@ -10,9 +10,15 @@ Include what you did, what happened and the commit you tested. You should get an
 
 ## What an approval grants
 
-An approved connection makes the Worker call Capy with the profile's API key whenever the client calls a tool. That includes ordinary writes: sending messages, creating and changing issues, starting and interrupting work. It reaches every project the key can reach, or the profile's `project_ids` if you set them. Treat it as a write grant, whatever the client's sign-in screen calls it.
+A clone, the CLI package and the fictional demo contain no operator credentials. The CLI uses the key in the environment of the person running it. A hosted connection uses a profile key held in the operator's [Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/). A Worker address or pairing code alone cannot authorize a Capy read.
 
-Your approval at `/approve` is what stands between a caller and that access. Approve only a pairing code for a sign-in you started yourself.
+Approve only a sign-in you started. Check the client, access and project scope at `/approve`. A profile can see the projects available to its key, limited further by `project_ids` when set. Use the narrowest key you can. Read-only access can still disclose private conversations, project files and enabled billing data.
+
+- **Read-only** connections cannot send messages, change issues, start or interrupt work, or subscribe to events. A new approval is required for writes. Refreshing a token preserves the original grant.
+- **Writes enabled** permits actions such as starting work, interrupting agents and posting messages. This includes older installations with no `HITCH_READ_ONLY` setting.
+- **Writes paused** means an existing write grant is restricted by the current Worker setting. Revoke it before turning writes back on if it should stay disabled.
+
+The example uses `HITCH_READ_ONLY="true"`. This limits Hitch. The permissions of the underlying Capy API key stay the same. Keep that key in Worker secrets and protect the owner pages. Versions before 0.3.0 do not enforce read-only grants. Follow the [rollback steps](docs/operations.md#rolling-back) before downgrading.
 
 ## How the owner pages are protected
 
@@ -31,8 +37,10 @@ Your approval at `/approve` is what stands between a caller and that access. App
 
 ## What is stored
 
-- The optional work report reads transcripts on demand. It does not save the report or advance a reading position. Its output can include thread names and IDs, billed usage, tool timings, pull request links and shared file paths. Keep exported files private. The public `/demo` uses only fictional data. It takes no input from the account.
-- The Worker checks GitHub only for named public repositories supplied in `publicGitHubRepos`. It sends repository and pull request identifiers, commit hashes and deployment IDs to `api.github.com` without credentials. Treat requests in transcripts as untrusted. Only name repositories the user has agreed to disclose. The local command can use the signed-in GitHub CLI for private repositories. See [Work reports](docs/reports.md).
+- Reports read transcripts on request. They do not mark messages read or move the inbox checkpoint. Results and exported files can contain names, identifiers, costs, pull requests and file paths. Keep them private. The public `/demo` and static homepage render the fictional fixture only.
+- Report progress requires both `CAPY_REPORT_CACHE_ENABLED="true"` and `resume: true`. D1 stores an opaque key, write and expiry times and an encrypted checkpoint. The checkpoint can include thread and message IDs, timestamps, page cursors, sampling order, tool names and durations, and normalized GitHub pull request links. It excludes message bodies, arguments, commands, tool output and billing amounts. Each record is bound to its key with AES-GCM under `SUBSCRIPTION_ENCRYPTION_KEY`. Lookup keys separate the grant, profile, Capy key, project scope and report window. Hitch checks current project and message access before reusing a transcript. Report progress expires after 14 days. Later saves remove expired rows in batches.
+- The CLI saves progress only with `--cache`. It derives separate local encryption and lookup keys from the caller's Capy key. It stores no decryption key. The private directory `~/.hitch-report-cache` holds encrypted records under opaque names. File sizes and times remain visible to the owner. Entries expire after 14 days. A later cache run cleans up expired files. Deleting this directory discards local progress.
+- The Worker checks GitHub only for named public repositories supplied in `publicGitHubRepos`. It sends repository and pull request identifiers, commit hashes and deployment IDs to `api.github.com` without credentials. Treat requests in transcripts as untrusted. Only name repositories the user has agreed to disclose. The CLI uses anonymous GitHub reads for `--public-pr` and the signed-in GitHub CLI for `--pr` or `--github`. See [Work reports](docs/reports.md).
 
 - Access tokens, refresh tokens and authorization codes are stored only as SHA-256 hashes.
 - The pairing code is stored as shown, for the ten minutes a pending sign-in lasts, so the owner can match it at `/approve`. It is not a credential on its own: it authorises nothing without the owner's Access login and the browser that started the sign-in.
@@ -47,4 +55,4 @@ Your approval at `/approve` is what stands between a caller and that access. App
 
 - **Registration is open and not rate-limited.** The MCP sign-in flow requires open client registration. It is capped, but anyone who knows the Worker's address can register clients and start sign-ins. Only five sign-ins can be pending at once, so repeated requests can push out a pairing code you have not approved yet. That affects availability only: nothing is approved, and existing connections keep working. If it matters to you, serve the Worker from your own Cloudflare zone and add a rate limiting rule there for `POST /register` and `GET /authorize`. This release does not set one up and has not tested one. Without it the risk remains.
 - **Hosted D1 under concurrent requests is untested.** The tests use a local stand-in for D1. Concurrency on hosted D1 is handled by design and has no automated test against the hosted service.
-- **Never commit a real `wrangler.jsonc`, API key or encryption key.** `.gitignore` covers the usual names, but check what you stage anyway.
+- **Never commit a real `wrangler.jsonc`, API key or encryption key.** `.gitignore` covers common names. The manifest also rejects common settings, key files, caches and private HTML and JSON reports. Check what you stage. A renamed file or pasted secret can evade filename checks. If a key was published, revoke it at the provider. Removing a file cannot recall previous clones.

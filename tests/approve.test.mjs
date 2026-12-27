@@ -496,3 +496,25 @@ test('approved in the browser that started it, the page carries the sign-in on; 
   assert.match(elsewhere, /<h1>Approved<\/h1>/);
   assert.doesNotMatch(elsewhere, /http-equiv="refresh"|authorize\/continue/);
 });
+
+test('owner and client see read-only terms before approval and a change of mode requires a fresh sign-in', async t => {
+  const env = { ...bridge(t), HITCH_READ_ONLY: 'true' };
+  const s = await signIn(env);
+  const review = await (await submit(env, await token(), s.pairing)).text();
+  assert.match(review, /Read-only access/);
+  assert.match(review, /cannot send messages/);
+  assert.doesNotMatch(review + s.html, /read and change/);
+  env.HITCH_READ_ONLY = 'false';
+  assert.equal((await submit(env, await token(), s.pairing, ORIGIN, 'legacy', confirmValue(review))).status, 409);
+  assert.equal(approved(env), 0);
+  await tokens(env);
+  env.HITCH_READ_ONLY = 'true';
+  await tokens(env);
+  const paused = await (await open(env, await token())).text();
+  assert.match(paused, / · read-only/);
+  assert.match(paused, / · writes paused/);
+  env.HITCH_READ_ONLY = 'false';
+  const resumed = await (await open(env, await token())).text();
+  assert.match(resumed, / · read-only/);
+  assert.match(resumed, / · writes enabled/);
+});

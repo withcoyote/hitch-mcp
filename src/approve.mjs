@@ -2,6 +2,7 @@
 // a request is the owner's only if it carries a token signed by the account's Access keys, issued for this
 // application, unexpired, and for the owner's email. Without the three Access bindings it refuses everyone.
 import { boundedText, unb64 } from './crypto.mjs';
+import { readOnlyGrant, readOnlyInstall } from './access-mode.mjs';
 import { clientProfile, noticeBlock, page, privacyNotice, profileReach, resolvedProfileLabel, signInAdmitted, signInBrowserHash, soleProfile } from './oauth.mjs';
 import { allIdentityEnvironments, approveIdentity, identityId, profileKeyStatus, resolveProfile } from './identities.mjs';
 import { escapeHtml } from './html.mjs';
@@ -132,8 +133,10 @@ function riders(env, rows, now, joining = null) {
     return { kind: kinds[place], grant: row.grant_id, title: (resolveProfile(env, row.identity_id)?.name ?? row.identity_id) + ' through ' + (CLIENT_NAMES[app] ?? 'an app this bridge no longer admits'),
       fresh: row === joining || now - row.approved_at < FRESH_MS }; });
 }
-const connectionRow = (env, row, kind) => { const shown = described(env, row);
-  return '<li class="row"><span>' + shown.app + '<span class="sub"><span class="nw">Approved ' + shown.approved + '</span> · <span class="nw">lasts until ' + shown.until +
+const connectionRow = (env, row, kind) => {
+  const shown = described(env, row);
+  const mode = readOnlyGrant(row.grant_id) ? 'read-only' : readOnlyInstall(env) ? 'writes paused' : 'writes enabled';
+  return '<li class="row"><span>' + shown.app + ' · ' + mode + '<span class="sub"><span class="nw">Approved ' + shown.approved + '</span><span class="sep"> · </span><span class="nw">lasts until ' + shown.until +
     '</span></span></span>' + riderIcon(kind) + '<form method="post" action="/approve">' + hidden('revoke', row.grant_id) +
     '<button class="btn-ghost btn-sm">Revoke…</button></form></li>'; };
 // aboard: the page's riders, which say which rider each listed connection is.
@@ -199,7 +202,9 @@ async function review(request, env, row, code, selected, now, problem = '') {
       '</select></label>' +
       (askedProfile && selected === asked ? '<p class="hint">The sign-in asked for this profile. Check that it is the one you want this app to have before you approve.</p>' : '')
     : hidden('identity_id', sole ? sole.id : '');
-  const body = '<h1>' + escape(title) + '</h1><p class="lede">' + (several ? 'Choose which Capy account this connection uses. It will be able to read and change Capy data as that account.'
+  const body = '<h1>' + escape(title) + '</h1><p class="lede">' + (readOnlyInstall(env)
+      ? 'Read-only access. This app can read the selected account’s Capy data. It cannot send messages, change issues, start work or interrupt agents.'
+      : several ? 'Choose which Capy account this connection uses. It will be able to read and change Capy data as that account.'
       : sole ? 'It will be able to read and change Capy data as <strong>' + escape(sole.name) + '</strong>.' : '') + '</p>' +
     // The sign-in cookie proves only which browser opened /authorize, not who built that link: anyone can register a
     // client and send the owner a sign-in link, so the warning stays on every review and "this browser" is never a pass.
@@ -314,6 +319,8 @@ export async function approve(request, env, now) {
   const confirming = fields.getAll('confirm').length === 1 && fields.get('confirm') === row.id;
   if (confirming && !await isOwner(request, env, now)) return refused();
   if (!admitted(env, row)) return home(env, clock(), { title: 'This bridge no longer admits that app', lead: 'The app or address behind this code is not in this bridge\'s settings any more, so the sign-in cannot be approved. Nothing was approved.', status: 409 });
+  if (readOnlyInstall(env) !== readOnlyGrant(row.id)) return home(env, clock(), { title: 'Connection permissions changed',
+    lead: 'Start the sign-in again to review the current permissions. Nothing was approved.', status: 409 });
   const asked = row.requested_identity_id && resolveProfile(env, row.requested_identity_id) ? row.requested_identity_id : '';
   // A confirmation counts only for the very request the owner was shown, and only with a connection the owner chose.
   if (!confirming || !chosen) {

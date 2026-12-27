@@ -28,7 +28,7 @@ export function demoReport() {
       rows.push({ source:'assistant', createdAt:ago(1), text:url });
       const receipt = { state, head:'a'.repeat(40), files:[] };
       if (state === 'open' || state === 'draft') {
-        receipt.checks = state === 'open' ? 'passed' : 'pending';
+        receipt.checks = state === 'open' ? 'passed' : 'failed';
         receipt.files = ['checkout/summary.ts'];
       } else {
         receipt.merge = 'b'.repeat(40);

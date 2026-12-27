@@ -309,3 +309,47 @@ test('timing skips missing measurements, counts file reads and keeps the longest
   assert.equal(perf.signal,'slower_sample');
   assert.equal(api.calls.filter(c=>c.path.endsWith('/messages')).length,8);
 });
+
+test('weekly follow-ups share the directory and only check a specifically approved public repository',async t=>{
+  const {run,data,env,api}=await setup(t);
+  assert.equal((await run({includeReport:true})).error.code,'reports_disabled');
+  env.CAPY_REPORTS_ENABLED='true';
+  const repo='example/shop', url='https://github.com/'+repo+'/pull/7', sha='a'.repeat(40);
+  assert.equal((await run({publicGitHubRepos:[repo]})).error.code,'invalid_arguments');
+  assert.equal(api.calls.length,0);
+  data.crew.owed=true;
+  data.intercept=path=>path.endsWith('/messages') ? Response.json({items:[{
+    id:'answer',source:'assistant',createdAt:at(now-day),text:url+' https://github.com/not-permitted/stuff/pull/2'
+  }],cursor:null,beforeCursor:null}) : null;
+  const original=globalThis.fetch, github=[];
+  let down=false;
+  t.mock.method(globalThis,'fetch',async (address,init)=>{
+    const {hostname,pathname}=new URL(address);
+    if(hostname!=='api.github.com') return original(address,init);
+    github.push({pathname,auth:init.headers.Authorization,method:init.method});
+    if(down)return new Response(null,{status:503});
+    if(pathname.endsWith('/pulls/7'))return Response.json({number:7,state:'open',draft:false,merged:false,
+      html_url:url,head:{sha},base:{repo:{full_name:repo}},changed_files:0});
+    if(pathname.endsWith('/files'))return Response.json([]);
+    if(pathname.endsWith('/check-runs'))return Response.json({total_count:1,check_runs:[{head_sha:sha,status:'completed',conclusion:'failure'}]});
+    return Response.json({sha,total_count:0,statuses:[]});
+  });
+  const basic=await run({includeReport:true});
+  assert.equal(github.length,0);
+  assert.equal(basic.catchUp.followUps.coverage.completed,2);
+  api.calls.length=0;
+  const opts={includeReport:true,publicGitHubRepos:[repo]};
+  const result=await run(opts);
+  const signals=result.catchUp.followUps;
+  assert.equal(result.items[0].id,'jam_b');
+  assert.equal(signals.actions[0].kind,'fix_pull');
+  assert.equal(signals.actions[0].url,url);
+  assert.equal(result.catchUp.checkpoint,'saved');
+  assert.equal(api.calls.filter(c=>c.path.endsWith('/projects')).length,1);
+  assert.equal(github.length,5);
+  assert.ok(github.every(c=>!c.auth && c.method==='GET' && c.pathname.startsWith('/repos/example/shop/')));
+  down=true;
+  const missing=await run(opts);
+  assert.equal(missing.catchUp.checkpoint,'not_advanced');
+  assert.ok(missing.unresolved.some(g=>g.reason==='review_incomplete'));
+});

@@ -96,7 +96,10 @@ test('the owner\'s page draws one rider for each live connection: its profile an
   assert.deepEqual(Object.keys(pictures(html)).sort(), ['owl', 'rabbit', 'turtle'], 'only those aboard are drawn, each once');
   assert.match(picture, /<g class="fer">(?:<path [^>]+\/>)+<use /, 'nobody dropped in, so the capybara does not dip');
   // The list is by profile, in the order the profiles are configured. Each connection shows the rider it has in the band.
-  assert.deepEqual(listed(html), [['turtle', 'Claude'], ['rabbit', 'ChatGPT'], ['owl', 'an app listed in OAUTH_REDIRECT_URIS']]);
+  assert.deepEqual(listed(html), [
+    ['turtle', 'Claude · writes enabled'], ['rabbit', 'ChatGPT · writes enabled'],
+    ['owl', 'an app listed in OAUTH_REDIRECT_URIS · writes enabled']
+  ]);
   for (const id of ['rf', 'rh', 'ri']) assert.equal(html.split('id="' + id + '"').length, 2);
   // Beside its connection a rider is drawn two pixels a cell, in a box that holds the widest and the tallest of the ten.
   const box = /<svg class="ri" viewBox="0 0 (\d+) (\d+)"/.exec(html).slice(1).map(Number);

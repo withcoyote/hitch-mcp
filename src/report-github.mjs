@@ -85,11 +85,15 @@ async function inspect(ref, read, verifyCheck) {
   const [ci, files] = await Promise.all([checks(get, head), optional(() => get(path + '/files?per_page=100'))]);
   const latest = await get(path);
   if (!matches(latest, ref) || latest.head.sha !== head || latest.state !== pr.state || latest.draft !== pr.draft ||
-      latest.base?.sha !== pr.base?.sha || latest.merged) return unavailable('pull_changed');
+      latest.base?.sha !== pr.base?.sha || latest.base?.ref !== pr.base?.ref || latest.head?.ref !== pr.head?.ref ||
+      latest.head?.repo?.full_name !== pr.head?.repo?.full_name || latest.merged) return unavailable('pull_changed');
   const names = Array.isArray(files) ? files.map(f => f?.filename).filter(name =>
     typeof name === 'string' && name.length <= 512 && !/[\x00-\x1f]/.test(name)) : [];
   const filesComplete = Array.isArray(files) && names.length === pr.changed_files;
+  const branch = side => typeof side.ref === 'string' && side.ref.length > 0 && side.ref.length <= 255 &&
+    side.repo?.full_name?.toLowerCase() === ref.repo && commit(side.sha) ? JSON.stringify([ref.repo,side.ref,side.sha]) : null;
   return { state: pr.draft ? 'draft' : 'open', head, checks: ci, files: names, filesComplete,
+    baseBranch:branch(pr.base), headBranch:branch(pr.head), ...(latest.mergeable === false && { conflict:true }),
     partial: !filesComplete || ci === 'unknown' };
 }
 
@@ -103,6 +107,18 @@ export async function githubReceipts(urls, { read, repos = [], requested = [], v
     if (checked++ >= limit) { receipts.set(url, unavailable('pull_limit')); continue; }
     const result = await optional(() => inspect(ref, read, verifyCheck));
     receipts.set(url, result ?? unavailable('github_unavailable'));
+  }
+  // A stack requires a unique matching repository, branch and exact commit.
+  // A fork with the same branch name cannot supply another repository's base.
+  const heads = new Map();
+  for (const [url, {headBranch}] of receipts) {
+    if (headBranch) heads.set(headBranch, heads.has(headBranch) ? null : url);
+  }
+  for (const [url, result] of receipts) {
+    const parent = heads.get(result.baseBranch);
+    if (parent && parent !== url) result.dependsOn = parent;
+    delete result.baseBranch;
+    delete result.headBranch;
   }
   return receipts;
 }

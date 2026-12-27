@@ -16,6 +16,27 @@ a:hover{text-decoration-thickness:2px}
 header,.brand,.head,.heading,.tabs,.line,summary{display:flex;align-items:center;gap:16px}
 header{padding:19px 0;border-bottom:1px solid var(--edge);font-size:14px;color:var(--muted)}
 header a{margin-left:auto}
+.home header{border:0}
+.home header a+a{margin-left:6px}
+.home header a{display:inline-flex;align-items:center;min-height:44px}
+.home .run{background:var(--accent);color:white;padding:0 16px;text-decoration:none;font-weight:590;border-radius:5px}
+.home .run:hover{background:#084c45}
+.intro{margin:22px 0 30px}
+.intro h1{font-size:clamp(2rem,4.4vw,3.7rem);line-height:1.08}
+.intro p{max-width:62ch;color:var(--muted);font-size:1.16rem;margin-top:13px;line-height:1.45;text-wrap:pretty}
+.example{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;border-top:1px solid var(--edge);padding:15px 0 4px}
+.example strong{color:var(--accent)}
+.example span{color:var(--muted);font-size:14px}
+#start{margin:36px 0 8px;padding:24px 0 10px;border-top:1px solid var(--edge);scroll-margin-top:12px}
+#start p{max-width:70ch;margin:10px 0}
+#start pre{padding:14px 17px;background:var(--quiet);white-space:pre-wrap;word-break:break-word}
+@media(max-width:560px){
+  .home header a+a{margin-left:0}
+  .home .run{padding:0 10px}
+  .intro{margin:12px 0 22px}
+  .intro p{font-size:1rem;margin-top:9px}
+  .example span{font-size:13px}
+}
 .brand{font-size:21px;gap:9px;letter-spacing:-.04em;color:var(--ink);font-weight:720}
 .brand svg{width:66px;flex:none}
 .head,.heading{justify-content:space-between;align-items:baseline;color:var(--muted)}

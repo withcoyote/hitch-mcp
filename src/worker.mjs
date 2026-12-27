@@ -1,3 +1,4 @@
+import { readOnlyInstall } from './access-mode.mjs';
 import { grantOf, authorize, continueAuthorization, metadata, register, token, unauthorized } from './oauth.mjs';
 import { handleMcp } from './mcp.mjs';
 import { health, tick } from './events.mjs';
@@ -99,6 +100,7 @@ export default {
     }
   },
   async scheduled(controller, env, ctx) {
+    if (readOnlyInstall(env)) return;
     // Share only the database-wide maintenance promises for this run. Each profile
     // still scans, claims and signs independently, even if another profile is slow.
     const maintenance = {}, now = Date.now();

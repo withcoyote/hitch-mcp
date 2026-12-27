@@ -9,16 +9,27 @@ const name = 'MANIFEST.sha256', GENERATED = 'contracts/contract.json';
 const PRIVATE = 'Untrack the API description, generated contract or build output before continuing: ';
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
-// An API description or generated contract is refused by its content too, whatever the file is called.
-function privateContent(bytes) {
-  if ([DESCRIPTION_SHA256, CONTRACT_SHA256].includes(sha256(bytes))) return true;
-  const text = bytes.toString('utf8');
-  if (/^['"]?(?:openapi|swagger)['"]?\s*:\s*['"]?\d/m.test(text)) return true;
-  if (!/^\s*\{/.test(text)) return false;
+const REPORT_FIELDS = ['window','coverage','weekly','costs','delivery','performance','overlap'];
+const SETTINGS = /(?:^|\/)(?:\.env(?:\..*)?|\.dev\.vars(?:\..*)?|\.wrangler\/.*|wrangler\.(?:toml|jsonc?)|[^/]+\.(?:hitch|pem|key|sqlite3?|db))$/i;
+
+// Inspect content too, so a renamed report or contract still stops packaging.
+function checkSource(path, bytes) {
+  const text = bytes.toString('utf8').trimStart();
   let value;
-  try { value = JSON.parse(text); } catch { return false; }
-  return Object.hasOwn(value, 'openapi') || Object.hasOwn(value, 'swagger') || Object.hasOwn(value, 'paths')
-    || (Object.hasOwn(value, 'operations') && Object.hasOwn(value, 'schemas'));
+  if (text.startsWith('{')) {
+    try { value = JSON.parse(text); } catch { /* Source can also start with a brace. */ }
+  }
+  const report = value && value.demo !== true && REPORT_FIELDS.every(key => Object.hasOwn(value,key));
+  if (SETTINGS.test(path) || report || (/^<!doctype html>/i.test(text) && text.includes('<span>Private report</span>'))) {
+    throw Error('Remove private configuration or state from the index: ' + path);
+  }
+  const contract = value && (Object.hasOwn(value, 'openapi') || Object.hasOwn(value, 'swagger') || Object.hasOwn(value, 'paths')
+    || (Object.hasOwn(value, 'operations') && Object.hasOwn(value, 'schemas')));
+  if (/openapi|(^|\/)dist\/|(^|\/)contracts\/contract\.json(?:\.|$)|\.map$/i.test(path) || contract ||
+      /^['"]?(?:openapi|swagger)['"]?\s*:\s*['"]?\d/m.test(text) ||
+      [DESCRIPTION_SHA256, CONTRACT_SHA256].includes(sha256(bytes))) {
+    throw Error(PRIVATE + path);
+  }
 }
 
 export function trackedSources() {
@@ -26,9 +37,7 @@ export function trackedSources() {
   if (!paths.includes(name)) throw Error('Run from the repository root with a tracked manifest.');
   for (const path of paths) {
     if (/[\r\n\\]/.test(path) || !lstatSync(path).isFile()) throw Error('Unsupported file in source tree');
-    if (/openapi|(^|\/)dist\/|(^|\/)contracts\/contract\.json(?:\.|$)|\.map$/i.test(path) || privateContent(readFileSync(path))) {
-      throw Error(PRIVATE + path);
-    }
+    checkSource(path, readFileSync(path));
   }
   return paths.filter(path => path !== name).sort();
 }

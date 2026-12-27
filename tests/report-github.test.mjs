@@ -70,3 +70,37 @@ test('production evidence ties the latest deployment and a later named check to 
   assert.equal((await check({noChecks:true})).state,'deployed');
   assert.equal((await check({})).state,'verified');
 });
+
+test('prioritize failed checks and conflicts, then review the base of a verified stack before its child', async () => {
+  const extraPulls = [2,1,3,4,5].map(n => url+n);
+  const gh = github();
+  const sha = n => String(n).repeat(40);
+  let fork = false;
+  const read = async path => {
+    const n = Number(/pulls\/(\d+)$/.exec(path)?.[1]);
+    if (n) return { ...await gh.read(path),mergeable:n !== 3,
+      head:{sha:sha(n),ref:'branch-'+n,repo:{full_name:fork && n === 1 ? 'other/fork' : repo}},
+      base:{sha:sha(n === 2 ? 1 : 0),ref:n === 2 ? 'branch-1' : 'stable',repo:{full_name:repo}} };
+    if (path.endsWith('/files?per_page=100')) return [{filename:/pulls\/[12]\//.test(path) ? 'shared.js' : path},{filename:'other-'+path}];
+    const hash = /commits\/([0-9]+)/.exec(path)?.[1];
+    if (path.includes('check-runs')) return {total_count:1,check_runs:[{head_sha:hash,status:'completed',
+      conclusion:hash===sha(4)?'failure':'success'}]};
+    return {sha:hash,statuses:[],total_count:0};
+  };
+  const report = async () => summarize({window:reportWindow(7,Date.now()),threads:[],extraPulls,
+    receipts:await githubReceipts(extraPulls,{...gh,read,limit:5})});
+  const r = await report();
+  assert.deepEqual(r.weekly.actions.map(a => [a.kind,a.url]),[
+    ['fix_pull',url+3],['fix_pull',url+4],['review_pull',url+1],['review_pull',url+5],['wait_for_pull',url+2]
+  ]);
+  assert.equal(r.weekly.actions[0].conflict,true);
+  assert.equal(r.weekly.actions[1].checks,'failed');
+  assert.equal(r.weekly.actions[2].unblocks,1);
+  assert.equal(r.weekly.actions.at(-1).dependsOn,url+1);
+  assert.equal(r.overlap.candidates,0);
+  assert.doesNotMatch(JSON.stringify(r),/branch-|stable|shared\.js/);
+  fork = true;
+  const other = await report();
+  assert.equal(other.overlap.candidates,1);
+  assert.equal(other.delivery.items[0].dependsOn,undefined);
+});

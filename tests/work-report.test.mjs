@@ -217,3 +217,51 @@ test('resume at a page boundary without reusing a different thread or publishing
   assert.equal(next.performance.threads[0].firstShellOrReadMs,null);
   assert.ok(next.coverage.gaps.some(g=>g.reason==='continuation_only'));
 });
+
+test('cost attribution looks beyond ten current charges and resolves prior-only threads exactly once',async () => {
+  const rows=Array.from({length:49},(_,i)=>['past_'+i,1]);
+  const visible = new Map([...rows,['older',2]].map(([id])=>[id,thread(id,{archived:true})]));
+  const requests=[];
+  const source={
+    deadline:Date.now()+30000,filter:rows=>rows,allowed:id=>id===HARBOR,
+    read:async path=>{
+      if(path==='/projects')return {items:[{id:HARBOR}]};
+      if(path==='/captains'||path==='/threads')return {items:[],cursor:null};
+      const id=path.split('/').at(-1);
+      requests.push(id);
+      return visible.get(id);
+    },
+    usage:async r=>usage(r.to===window.to?[...rows,['past_0',2],['private',0.3]]:[['past_0',1],['older',7],['private',0.5]])
+  };
+  const r=await readReport({to:window.to},source);
+  assert.equal(r.costs.billedUsd,51.3);
+  assert.equal(r.costs.unattributedUsd,0.3);
+  assert.equal(r.costs.previousUnattributedUsd,0.5);
+  assert.equal(r.costs.matchedUsd,51);
+  assert.equal(r.costs.projects[0].billedUsd,51);
+  assert.deepEqual(r.costs.archiveLookup,{candidates:50,attempted:50,matched:50});
+  assert.equal(requests.length,50);
+  assert.equal(new Set(requests).size,50);
+  assert.ok(requests.includes('older') && !requests.includes('private'));
+  assert.equal(r.weekly.actions.find(a=>a.kind==='check_increase').threadId,'past_0');
+  const capped=await readReport({to:window.to},{...source,archiveLimit:10});
+  assert.equal(capped.costs.archiveLookup.attempted,10);
+  assert.equal(capped.costs.unattributedUsd,39.3);
+  assert.equal(capped.costs.billedUsd,r.costs.billedUsd);
+});
+
+test('no spending alert for a small increase, a missing baseline or an increase below twofold',()=>{
+  for(const [cur,before] of [[0.25,0],[2,null],[14,12]]) {
+    const report=summarize({window,threads:[thread('work')],current:usage([['work',cur]]),
+      previous:before==null?undefined:usage([['work',before]])});
+    assert.ok(!report.weekly.actions.some(a=>a.kind==='check_increase'));
+  }
+});
+
+test('a new spend increase below the top 25 totals is still visible',()=>{
+  const steady = Array.from({length:25},(_,i)=>['steady_'+i,30]);
+  const rows = [...steady,['new',3]];
+  const result = summarize({window,threads:rows.map(([id])=>thread(id)),current:usage(rows),previous:usage(steady)});
+  assert.equal(result.costs.threads.length,25);
+  assert.equal(result.weekly.actions.find(a=>a.kind==='check_increase').threadId,'new');
+});

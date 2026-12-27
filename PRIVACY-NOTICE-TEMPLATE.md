@@ -10,7 +10,7 @@ This template is not legal advice. You are responsible for a notice that fits yo
 
 **Operator and contact:** [your name or organisation], [contact address].
 
-**What this is.** A connector that I run on my own Cloudflare account. It lets an assistant I have approved read and change data in my Capy account through Capy's API. It is not run by Capy, OpenAI or Cloudflare.
+**What this is.** A connector that I run on my own Cloudflare account. An assistant I approve can read data in the Capy projects available to its profile. [If writes are enabled, explain which connections can send messages, change issues or start and interrupt work.] It is not run by Capy, OpenAI or Cloudflare.
 
 **Who can use it.** Only connections I approve, signed in through Cloudflare Access as [owner address].
 
@@ -30,7 +30,9 @@ This template is not legal advice. You are responsible for a notice that fits yo
 
 **Optional recent messages and progress.** The connector can remember a message page position in memory for ten minutes. With catch-up enabled, D1 stores a page position for up to seven days and the time of the last complete check for up to 31 days. Later saves remove expired entries in batches. Each key is specific to the approved connection and scope. These records contain no message text. The connector can send progress labels, recorded replies, timing samples and reported usage to the client that requested them. These reads create no background subscription.
 
-**Optional work reports.** On request, the connector can read visible threads and usage. It returns thread names and IDs, timings, billed amounts, pull request links and possible overlaps to the requesting client. If the request names public GitHub repositories for a check, the connector sends repository names, pull request numbers, commit hashes and deployment IDs to GitHub. Results can include shared file paths. The connector does not send Capy credentials or transcript text to GitHub. It does not store the report in D1. [Remove this item if work reports are off.]
+**Optional work reports.** On request, the connector can read visible threads and usage. It returns thread names and IDs, timings, billed amounts, pull request links and possible overlaps to the requesting client. If the request names public GitHub repositories for a check, the connector sends repository names, pull request numbers, commit hashes and deployment IDs to GitHub. Results can include shared file paths. The connector does not send Capy credentials or transcript text to GitHub. It does not store the full report in D1. [Remove this item if work reports are off.]
+
+**Optional report progress.** If enabled and requested, D1 keeps encrypted progress for an approved connection and project scope. It can include timestamps, identifiers, page positions, tool names and durations, pull request links and which threads were sampled. It excludes message bodies, commands, tool output and billing amounts. The database also holds an opaque lookup key and write and expiry times. These entries expire after 14 days. Later saves remove expired entries in batches. [Remove this item if report progress is off.]
 
 **What it logs.** Cloudflare's Worker logs can include the tool name, its success or a fixed error label, the MCP method category, response type and status codes. Background steps can also record the connection profile's label, counts, notification identifiers and delivery state. The connector excludes MCP request and response identifiers, arguments, results, tokens and keys from its logs. Cloudflare may record its own platform logs, such as addresses and request metadata, under its terms. [State your log retention and whether you use Logpush or tail consumers.]
 

@@ -1,5 +1,5 @@
 // The documented new install, end to end on stand-ins: schema.sql alone, the example settings, one approved
-// connection, tool calls. Nothing optional is set, and nothing optional is observed.
+// connection, tool calls. The example starts read-only with no background jobs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -14,12 +14,13 @@ const example = JSON.parse(read('wrangler.example.jsonc').split('\n').filter(lin
 const install = () => ({ DB: environment().DB, ...example.vars, CAPY_API_KEY: 'capy_test',
   SUBSCRIPTION_ENCRYPTION_KEY: Buffer.alloc(32, 3).toString('base64') });
 
-test('the example configuration has no schedule, no callback host, no optional setting and no secret', () => {
+test('the example configuration has no schedule, no callback host, read-only access and no secret', () => {
   assert.deepEqual(Object.keys(example).sort(), ['compatibility_date', 'd1_databases', 'main', 'name', 'preview_urls', 'vars']);
   // Preview addresses stay off, so a version from before a security fix is not left reachable.
   assert.equal(example.preview_urls, false);
-  assert.deepEqual(Object.keys(example.vars).sort(), ['ACCESS_AUD', 'ACCESS_TEAM_DOMAIN', 'ACTOR_ID', 'CALLBACK_HOSTS', 'OWNER_EMAIL', 'TARGET']);
+  assert.deepEqual(Object.keys(example.vars).sort(), ['ACCESS_AUD', 'ACCESS_TEAM_DOMAIN', 'ACTOR_ID', 'CALLBACK_HOSTS', 'HITCH_READ_ONLY', 'OWNER_EMAIL', 'TARGET']);
   assert.equal(example.vars.CALLBACK_HOSTS, '');
+  assert.equal(example.vars.HITCH_READ_ONLY, 'true');
   // The shipped example admits ChatGPT alone; naming Claude is a line the operator uncomments on purpose.
   assert.match(read('wrangler.example.jsonc'), /^\s*\/\/ "OAUTH_CLIENTS": "chatgpt,claude"$/m);
   assert.equal(example.d1_databases[0].database_id, '00000000-0000-0000-0000-000000000000');
@@ -46,9 +47,9 @@ test('a new install is healthy, refuses the unauthenticated, and serves an appro
   assert.equal((await rpc(env, 'not-a-token', 'tools/list')).status, 401);
   const access = (await tokens(env)).body.access_token;
   const names = (await rpc(env, access, 'tools/list')).body.result.tools.map(tool => tool.name);
-  assert.equal(names.length, 74);
+  assert.equal(names.length, 42);
   assert.ok(!names.includes('capy_docks_list'));
-  assert.deepEqual(names.filter(name => !name.startsWith('capy_')), ['bridge_status', 'bridge_thread_watch_list', 'bridge_thread_watch_add', 'bridge_thread_watch_remove', 'bridge_automation_run_evidence', 'bridge_message_receipt_check', 'bridge_model_readiness', 'bridge_find_automations']);
+  assert.deepEqual(names.filter(name => !name.startsWith('capy_')), ['bridge_status', 'bridge_thread_watch_list', 'bridge_automation_run_evidence', 'bridge_message_receipt_check', 'bridge_model_readiness', 'bridge_find_automations', 'bridge_doctor']);
   const sent = [];
   capy.reply = request => { sent.push([request.method, request.path, request.headers.Authorization]); return Response.json({ items: [], cursor: null }); };
   const listed = await rpc(env, access, 'tools/call', { name: 'capy_projects_list', arguments: {} });
@@ -56,7 +57,7 @@ test('a new install is healthy, refuses the unauthenticated, and serves an appro
   assert.deepEqual(sent, [['GET', '/api/v1/projects', 'Bearer capy_test']]);
   delete capy.reply;
   const status = (await rpc(env, access, 'tools/call', { name: 'bridge_status', arguments: {} })).body.result.structuredContent;
-  assert.deepEqual([status.active_subscriptions, status.target], [0, example.vars.TARGET]);
+  assert.deepEqual([status.active_subscriptions, status.target, status.access], [0, example.vars.TARGET, 'read_only']);
 });
 
 test('with no callback host no subscription is accepted and nothing is posted', async t => {

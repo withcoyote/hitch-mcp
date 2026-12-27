@@ -170,3 +170,55 @@ test('compiled Worker handles OAuth, ChatGPT JSON, Claude SSE and an idle schedu
   assert.ok(bytes.length < 900_000, 'dist/worker.js is ' + bytes.length + ' bytes');
   t.diagnostic('dist/worker.js · ' + bytes.length + ' bytes · SHA-256 ' + createHash('sha256').update(bytes).digest('hex'));
 });
+
+test('compiled Worker keeps new read-only connections isolated and resumes reports on both approved clients', async t => {
+  const env = {...environment(),ACCESS_TEAM_DOMAIN:'https://reports.cloudflareaccess.com',OAUTH_CLIENTS:'chatgpt,claude',HITCH_READ_ONLY:'true',
+    CAPY_REPORTS_ENABLED:'true',CAPY_REPORT_CACHE_ENABLED:'true' };
+  t.after(() => env.DB.raw.close());
+  const owner=await mockOwner(t,env);
+  const {default:worker}=await import('../dist/worker.js');
+  const request=(path,init)=>worker.fetch(new Request(ORIGIN+path,init),env);
+  const chat=await connect(request,env,owner);
+  const claude=await connect(request,env,owner,'https://claude.ai/api/mcp/auth_callback');
+  env.HITCH_READ_ONLY='false';
+  const row={id:'work',projectId:'project_example',createdAt:new Date(Date.now()-10000).toISOString(),
+    lastActivityAt:new Date(Date.now()-1000).toISOString(),status:'idle',needsYou:false,owed:false};
+  const after='event_0000000001', pages=[];
+  t.mock.method(globalThis,'fetch',async (address,init)=>{
+    const url=new URL(address);
+    assert.equal(url.origin,'https://api.capy.ai');
+    assert.equal(init.method??'GET','GET');
+    switch (url.pathname.slice(7)) {
+      case '/projects':return Response.json({items:[{id:row.projectId}],cursor:null});
+      case '/captains':return Response.json({items:[],cursor:null});
+      case '/threads':return Response.json({items:[row],cursor:null});
+      case '/threads/work':return Response.json(row);
+      case '/threads/work/messages':{
+        const tail=url.searchParams.has('after');
+        pages.push(tail);
+        return Response.json({items:[{source:'tool',id:tail?'last':'first',createdAt:row.lastActivityAt,
+          text:'private result',calls:[{tool:'read',durationMs:tail?50:20}]}],cursor:tail?null:after,beforeCursor:null});
+      }
+      default:throw Error('unexpected request');
+    }
+  });
+  for (const [grant,make] of [[chat,rpcRequest],[claude,legacyRequest]]) {
+    const rpc=async (method,params)=>readRpc(await request('/mcp',make(grant.body.access_token,method,params)));
+    const tools=(await rpc('tools/list')).result.tools;
+    assert.ok(tools.every(t=>t.annotations.readOnlyHint));
+    assert.equal((await rpc('tools/call',{name:'capy_thread_create',arguments:{}})).error.code,-32602);
+    const call=async (name,args)=>(await rpc('tools/call',{name,arguments:args})).result.structuredContent;
+    const doctor=await call('bridge_doctor',{expectedVersion:pkg.version,clientTools:tools.map(t=>t.name)});
+    assert.equal(doctor.access,'read_only');
+    assert.equal(doctor.projects.state,'readable');
+    assert.deepEqual(doctor.missingFromClient,[]);
+    const first=await call('bridge_work_report',{resume:true});
+    const second=await call('bridge_work_report',{resume:true});
+    assert.equal(first.coverage.pagesRead,2);
+    assert.equal(second.coverage.pagesRead,1);
+    assert.equal(second.performance.combinedMs,70);
+    assert.deepEqual(first.weekly,second.weekly);
+    assert.doesNotMatch(JSON.stringify(second),/private result/);
+  }
+  assert.deepEqual(pages,[false,true,true,false,true,true]);
+});

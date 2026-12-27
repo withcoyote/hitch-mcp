@@ -83,8 +83,8 @@ test('the owner page lists each live connection with its profile, app and dates,
   const today = new Date().toISOString().slice(0, 10), month = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
   // Each profile is listed with its kind and reach, and each live connection under it with its app and dates.
   assert.match(html, new RegExp('<span class="name">Juno</span><span class="sub">Member · all projects available to this account</span></span><span class="count">1 connected</span></div>' +
-    '<ul class="sublist"><li class="row"><span>ChatGPT<span class="sub"><span class="nw">Approved ' + today + '</span> · <span class="nw">lasts until ' + month + '</span>'));
-  assert.match(html, /<span class="name">Kiwi &amp; friends &lt;test&gt;<\/span><span class="sub">Member · 1 approved projects<\/span><\/span><span class="count">1 connected<\/span><\/div><ul class="sublist"><li class="row"><span>Claude/);
+    '<ul class="sublist"><li class="row"><span>ChatGPT · writes enabled<span class="sub"><span class="nw">Approved ' + today + '</span><span class="sep"> · </span><span class="nw">lasts until ' + month + '</span>'));
+  assert.match(html, /<span class="name">Kiwi &amp; friends &lt;test&gt;<\/span><span class="sub">Member · 1 approved projects<\/span><\/span><span class="count">1 connected<\/span><\/div><ul class="sublist"><li class="row"><span>Claude · writes enabled/);
   assert.deepEqual(new Set([revokeValue(html, 0), revokeValue(html, 1)]), new Set([juno.request, kiwi.request]));
   assert.equal(revokeValue(html, 2), undefined, 'the expired connection is not listed');
   // A grant id appears only as the hidden value of a revoke form; no token ever appears.

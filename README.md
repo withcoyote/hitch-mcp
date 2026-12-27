@@ -2,7 +2,7 @@
 
 **What did my Capy agents ship this week? What did it cost? What still needs me?**
 
-Hitch puts the evidence in one report. Follow a [Capy](https://capy.ai) thread to its pull request, see which checks passed and spot two agents editing the same file. Compare billed dollars with last week and see where slow tools used the most time.
+Hitch turns a week of [Capy](https://capy.ai) work into one report. Follow a thread to its pull request, see which checks failed and find two agents changing the same file. Compare billed dollars by project and see how much of the week Hitch could check.
 
 ## Try it in 30 seconds
 
@@ -10,17 +10,28 @@ Hitch puts the evidence in one report. Follow a [Capy](https://capy.ai) thread t
 
 [![A 30-second tour of Hitch. A weekly review leads to pull request evidence, billed costs, slow tool calls and two pull requests that change checkout/summary.ts.](docs/images/hitch-report.gif)](https://github.com/withcoyote/hitch-mcp/releases/download/v0.2.1/hitch-demo.html)
 
-With Node.js 22.13 or later, you can also make the demo yourself. This downloads the command from the [GitHub release](https://github.com/withcoyote/hitch-mcp/releases/tag/v0.2.1).
+With Node.js 22.13 or later, you can also run the [v0.2.1 demo](https://github.com/withcoyote/hitch-mcp/releases/tag/v0.2.1) from GitHub.
 
 ```sh
 npx --yes https://github.com/withcoyote/hitch-mcp/releases/download/v0.2.1/hitch-mcp-0.2.1.tgz report --demo --html hitch-demo.html
 ```
 
-**[Run it on your work](docs/reports.md)** with a Capy key or a list of GitHub pull requests. The local command needs no Worker. Keep reports with real data private.
+## Try a real pull request
+
+In this checkout, replace the URL with a public pull request. You only need Node.js 22.13 or later. The first command checks your local setup. The second reads the pull request from GitHub without signing in.
+
+```sh
+node bin/hitch.mjs doctor
+node bin/hitch.mjs report --public-pr https://github.com/example/shop/pull/42
+```
+
+For a **[weekly report on your own Capy projects](docs/reports.md)**, set `CAPY_API_KEY` in your local environment and run `node bin/hitch.mjs report --all --html ../week.html`. Keep that file private. These commands run before `npm ci` and need no Cloudflare account.
+
+**Cloning Hitch gives you the code.** Each person supplies their own Capy key or connects to a Worker whose owner approves the sign-in. The sample contains only fictional data.
 
 ## Use Hitch in ChatGPT or Claude
 
-Hitch also lets an MCP client you approve work in [Capy](https://capy.ai). Read a Captain's conversation, reply in its thread and hand off work. You run the connector as one Cloudflare Worker with a D1 database.
+Run Hitch as a Cloudflare Worker with a D1 database to check Capy from a chat. The example starts read-only. You can read a Captain's conversation and check outstanding requests without giving the assistant permission to start or interrupt work.
 
 > Read the Mobile Captain’s conversation. Who’s waiting on me, and what do they need?
 
@@ -28,13 +39,13 @@ Hitch also lets an MCP client you approve work in [Capy](https://capy.ai). Read 
 
 ### What the connector does
 
-- **Gives each assistant its own seat.** Each one connects as a profile with a name, its own Capy API key and a project list. One Worker serves up to eight profiles. Each profile posts as its own Capy member or service user, so its thread messages go out as written; a profile can still prefix them with a label such as `[Wren · assistant]`.
+- **Gives each assistant its own seat.** Each one connects as a profile with a name, its own Capy API key and a project list. One Worker serves up to eight profiles. With writes enabled, a profile can post as its own Capy member or service user.
 - **Keeps the owner in charge.** Every sign-in waits until you approve its pairing code on a page behind Cloudflare Access and choose its profile. You see every live connection and can revoke any of them.
 - **Can wake an assistant when work arrives.** Hitch scans Capy once a minute and sends a signed wake when an issue the profile is involved in changes, or when it is tagged in a watched thread. This is off by default and experimental.
 
-## Quick start
+## Set up the connector
 
-You need Node.js 22.13 or newer, a Cloudflare account, a Capy API key and ChatGPT. Examples use `hitch.example` as your Worker's address.
+You need Node.js 22.13 or newer, a Cloudflare account, a Capy API key and an MCP client such as ChatGPT. Examples use `hitch.example` as your Worker's address.
 
 1. **Build and check it.**
 
@@ -74,7 +85,9 @@ You need Node.js 22.13 or newer, a Cloudflare account, a Capy API key and ChatGP
 
 ## Permissions
 
-An approved connection can read **and write** in every project its profile's Capy key can reach, including starting and interrupting work. Use a key limited to the projects you need, or give the profile a project list. Review consequential writes before they are sent. Ordinary chats do not wake on their own.
+Check the access shown on the approval page. Start with a key limited to the projects you need, or set the profile's project list. Approve only a sign-in you started.
+
+The example sets `HITCH_READ_ONLY` to `"true"`. A read-only connection stays read-only. To let a new connection send messages or start work, [enable writes and approve a new sign-in](INSTALL.md#connection-permissions). Existing installs without the setting keep their earlier permissions.
 
 ChatGPT is admitted by default and Claude is opt-in. Other clients are untested. [What has been verified](docs/operations.md#what-has-been-verified) lists what was checked on a live deployment and what was not.
 

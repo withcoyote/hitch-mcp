@@ -76,7 +76,7 @@ export function rpcRequest(access, method, params = {}, metadata = {}) {
 
 // Sign the owner assertion locally. Trap every Worker fetch, even if a handler catches the refusal.
 export async function mockOwner(t, env) {
-  Object.assign(env, { ACCESS_TEAM_DOMAIN: 'https://execution-context.cloudflareaccess.com',
+  Object.assign(env, { ACCESS_TEAM_DOMAIN: env.ACCESS_TEAM_DOMAIN ?? 'https://execution-context.cloudflareaccess.com',
     ACCESS_AUD: 'context-fixture-audience', OWNER_EMAIL: 'owner@example.com' });
   const key = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048,
     publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']);

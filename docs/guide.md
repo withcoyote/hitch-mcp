@@ -4,7 +4,7 @@
 
 This guide is for people who already run Capy Captains and do their thinking and planning in ChatGPT or Claude. It assumes you have deployed Hitch with [INSTALL.md](../INSTALL.md) and approved a connection.
 
-Everything here happens when you ask: the assistant reads or writes on request. Nothing runs in the background or wakes an ordinary chat.
+The example installation starts read-only. Use `bridge_doctor` to check your connection. Replies, handoffs and changes require an owner-approved write connection. The reporting tools run when you ask and do not start background work.
 
 ![ChatGPT and opt-in Claude connect to Capy projects, issues and Captain threads through Hitch, a self-hosted MCP connector. Other clients are unverified. Dot notifications are experimental and off by default.](images/overview.svg)
 
@@ -83,7 +83,7 @@ For a compact status check across handed-off items, use [skills/capy-progress-re
 
 ## 5. Review from Claude
 
-If you have [admitted Claude](../INSTALL.md#claude-and-other-mcp-clients), it signs in to the same Worker and gets the same Capy tools, apart from the two that add or remove a thread watch. Claude is a tools-only client: it reads and writes when you ask, with no wakes.
+If you have [admitted Claude](../INSTALL.md#claude-and-other-mcp-clients), it signs in to the same Worker. Its approval and profile control which tools it can use. Claude cannot add or remove thread watches or receive wakes.
 
 > Review the five most recently updated issues in the Mobile project. Which ones need a decision from me?
 
@@ -114,13 +114,23 @@ The first recap covers seven days. Later checks start five minutes before the pr
 - An idle thread is a candidate for review. Hitch samples replies from up to three of the newest idle work threads with activity in the window. It skips standing Captain conversations for this sample. A long read can resume on the next check. The timing comparison uses six measured shell or file read groups from one project. Check the result before calling the work complete.
 - The spending comparison uses billed dollars for two equal periods in the connection's usage scope. It flags new charges after a zero period or a doubling. The latest figures can change. A project filter skips the comparison.
 
-Omit `includeEvidence` for a metadata check with no transcript reads. Omit both inputs for a quick check of Captain flags. Hitch never marks a Capy thread read, sends a message or starts a job as part of this workflow.
+For a metadata check, omit `includeEvidence` and `includeReport`. Omit `includeAllCrews` as well for a quick check of Captain flags. The inbox never marks a Capy thread read, sends a message or starts a job.
+
+If reports are enabled, ask for a review queue too.
+
+```json
+{ "includeAllCrews": true, "includeReport": true }
+```
+
+Check `catchUp.followUps` separately. It samples up to three work threads and two pages each over seven days, even when your last inbox check was yesterday. It flags possible overlap and looks for the largest matched cost increase of at least $1 that doubled or rose from zero. Check the sample coverage before drawing conclusions.
+
+To check public pull requests, add `publicGitHubRepos` only for repositories the user agrees to disclose to GitHub. Hitch puts failed checks and merge conflicts first. It orders reviews by how many other changes depend on them. A passing check cannot establish approval or production status. A failed requested read can leave the inbox checkpoint unchanged.
 
 ## Review a week of work
 
 > Compare the last seven days in Capy with the previous seven. Which assignments have a pull request? What still needs a review? Show billed costs, slow calls and possible duplicate work. Tell me what you could not check. Keep GitHub lookups off.
 
-Use `bridge_work_report` when it appears in the tool list. Check `coverage` before drawing conclusions. Ask for a single project to narrow the report. The weekly review leaves your “What needs me?” position alone. A transcript link by itself counts as unverified. See [Work reports](reports.md) for the offline demo, GitHub checks and how to continue a long thread.
+Use `bridge_work_report` when it appears in the tool list. Ask for `fullCosts: true` if billed threads are missing. Use `resume: true` only when you want the Worker to save encrypted progress. Check `coverage` before drawing conclusions. Ask for a single project to narrow the report. The weekly review leaves your “What needs me?” position alone. A transcript link by itself counts as unverified. See [Work reports](reports.md) for the offline demo, GitHub checks and how to continue a long thread.
 
 ## Optional read tools
 
@@ -156,7 +166,7 @@ To investigate a late run, compare the current `schedules[].exactTime` in `capy_
 
 ## Tool notes
 
-`tools/list` is the source of truth for what a connection can call. A default install offers 74 tools, and your settings add or remove some.
+`tools/list` is the source of truth for what a connection can call. The read-only example offers 42 tools. A legacy ChatGPT setup without the new settings has 74. Features, the client and project scope can change the list.
 
 | To | Do this |
 |---|---|
@@ -181,6 +191,6 @@ To investigate a late run, compare the current `schedules[].exactTime` in `capy_
 ## Limits
 
 - **Ordinary chats** run when you ask. [Wakes](../INSTALL.md#wakes-optional) are a separate, opt-in setup, and unverified in ordinary chats. A personal Dot can use its own Capy account.
-- **Write access** extends across every project the profile's key can reach. See [Permissions](../README.md#permissions).
+- **Write access** requires a write-enabled approval. Its reach depends on the profile's key and project list. See [Permissions](../README.md#permissions).
 - **Claude's sign-in** has been checked on a test deployment of v0.1.0. A Capy read through it has not.
 - **Coverage** depends on the tools your connection offers and on what has been [verified](operations.md#what-has-been-verified).

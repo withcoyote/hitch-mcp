@@ -10,6 +10,10 @@ wrangler.toml
 .env.*
 *.pem
 *.key
+*.hitch
+.hitch-report-cache/
+week.html
+report.html
 contracts/contract.json
 contracts/contract.json.*.tmp
 openapi*.json

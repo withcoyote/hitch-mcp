@@ -1,6 +1,6 @@
 # Install Hitch MCP
 
-For the [offline demo or a local report](docs/reports.md), skip the Worker setup. The command in a Git checkout is `node bin/hitch.mjs report --demo`. It runs before `npm ci` and needs no API description.
+For the [offline demo or a local report](docs/reports.md), skip the Worker setup. In a checkout, run `node bin/hitch.mjs doctor` for a local check or `node bin/hitch.mjs report --demo` for a fictional week. Both work before `npm ci` without an API description or an account.
 
 This page takes you from a clone to an approved ChatGPT connection. After the steps it lists every setting and the optional features.
 
@@ -62,9 +62,9 @@ The Worker builds its Capy tools from Capy's published API description. The desc
 To rebuild offline later, save the verified download in an existing private folder outside the checkout:
 
 ```sh
-npm run contract -- --fetch --save-openapi /private/build-inputs/capy-2026-12-26.json
+npm run contract -- --fetch --save-openapi /private/build-inputs/capy-2026-12-27.json
 # Later, verify and build this same Git revision:
-npm run verify -- --openapi /private/build-inputs/capy-2026-12-26.json
+npm run verify -- --openapi /private/build-inputs/capy-2026-12-27.json
 ```
 
 Use your own path. Saving makes no extra network request, and a build from the copy does not contact Capy. The copy is written only after both fingerprints pass. It gets owner-only permissions where the system supports them and never overwrites an existing file. The destination must be outside this checkout, also when a parent folder is a symbolic link, and its folder must already exist. Back the copy up with the Git revision and lockfile. Do not commit or publish it. It keeps your own ability to rebuild; it does not give later installers a permanent public source.
@@ -182,11 +182,19 @@ The sign-in page and the approval page then link your notice before anything is 
 
 To approve from another device, open `https://hitch.example/approve` there and enter the pairing code. A code stops working after ten minutes. Approve only a sign-in you started yourself.
 
-Approving gives that connection Capy writes as well as reads, with the reach of the profile's key. Treat it as a write grant, whatever label the client shows. [SECURITY.md](SECURITY.md) says what the review page checks and why.
+Check the access and profile on the review page. The example configuration grants read-only access. Ask the assistant to call `bridge_doctor` and confirm `access: "read_only"`. If the client lists no such tool, refresh its tools and check the server version. [Security](SECURITY.md) explains what the review page checks.
 
 Live reads have been checked through an existing approved connection on a reviewed public build. The current two-step approval is covered by local tests; a fresh ChatGPT sign-in still needs a hosted check.
 
 Next: [run it day to day](docs/operations.md), or [start using it](docs/guide.md).
+
+### Connection permissions
+
+Keep `"HITCH_READ_ONLY": "true"` in `vars` for a reporting setup. It blocks Capy writes, subscriptions and scheduled work. It still allows Hitch to record sign-ins, diagnostics and enabled read positions. Restrict the underlying key and project list to the data this client should see.
+
+For a connection that can send messages, create issues or start and interrupt work, set `"HITCH_READ_ONLY": "false"`, deploy, and approve a **new sign-in**. A read-only approval stays read-only after refresh or a settings change. Revoke unused connections on `/approve`. If the mode changed while a sign-in was pending, start again.
+
+An upgrade that leaves this setting absent keeps the old behavior, which permits writes. Other values besides the exact string `"false"` restrict the install to reads. Turning on read-only mode pauses existing write access and scheduled delivery. Turning it off restores previous write grants. Revoke those first if they should stay disabled. Read [rollback guidance](docs/operations.md#rolling-back) before running older code.
 
 ## Settings
 
@@ -203,7 +211,7 @@ Text settings go under `vars` in `wrangler.jsonc`. Secrets are set with `wrangle
 | `ACCESS_TEAM_DOMAIN` | text | Your Access address, `https://<team>.cloudflareaccess.com`. |
 | `ACCESS_AUD` | text | The audience tag of the Access application that covers the owner pages. |
 | `OWNER_EMAIL` | text | The only login that may approve a connection or open an owner page. |
-| `CAPY_API_KEY` | secret | The Capy API key. Every approved connection reads and writes with it, in **every project it can reach**. A single-key install has no narrower project limit. |
+| `CAPY_API_KEY` | secret | The Worker uses this Capy key for approved connections. On a single-key install, all projects the key can reach are in scope. Limit the key itself. |
 | `SUBSCRIPTION_ENCRYPTION_KEY` | secret | 32 random bytes, base64 (`openssl rand -base64 32`). |
 
 **Do not rename `TARGET` on a running install.** It is part of the identity of every wake the Worker sends, and the Worker uses it to recognise wakes it has already sent. After a rename it would treat past events as new. A value outside the pattern disables the Worker (`/health` answers 503); it never falls back to another name.
@@ -225,10 +233,12 @@ All are off or empty unless set.
 | `BRIDGE_IDENTITIES_JSON` | [Several profiles on one Worker](#several-profiles-on-one-worker), each with its own key. |
 | `OAUTH_CLIENTS` | Which built-in clients may sign in: `chatgpt`, `claude` or both, comma-separated. Unset or blank means ChatGPT only. An unknown name switches sign-in off for everyone. See [Claude and other MCP clients](#claude-and-other-mcp-clients). |
 | `OAUTH_REDIRECT_URIS` | Extra sign-in redirect addresses you admit for another MCP client. Default none. |
-| `CAPY_OPTIONAL_WRITES` | Comma-separated names of newer Capy write tools to offer: `capy_automation_update`, `capy_automation_run_cancel`, `capy_captain_crew_add`, `capy_captain_crew_remove`, `capy_review_update_finding_statuses`. Default none. A name that is not one of the five switches all five off. |
+| `HITCH_READ_ONLY` | The example sets `"true"`. See [connection permissions](#connection-permissions) before changing an existing install. |
+| `CAPY_OPTIONAL_WRITES` | With write access, a comma-separated list of newer Capy tools to offer, including `capy_automation_update`, `capy_automation_run_cancel`, `capy_captain_crew_add`, `capy_captain_crew_remove`, `capy_review_update_finding_statuses`. Default none. A name that is not one of the five switches all five off. |
 | `CAPY_WORK_OVERVIEW_ENABLED` | `"true"` adds four read tools for pending requests, recent messages, a single run and preflight. Also shows reported Flex support and schedule timing. See [read settings](#optional-read-tools). |
 | `CAPY_CATCH_UP_ENABLED` | With work overview on, `"true"` enables the [catch-up view](docs/guide.md#what-needs-me) and saves read positions in D1. Apply migration 0010 on an existing database first. |
-| `CAPY_REPORTS_ENABLED` | `"true"` adds the read-only `bridge_work_report` tool and a fictional public demo at `/demo`. See [Work reports](docs/reports.md). Defaults to off. |
+| `CAPY_REPORTS_ENABLED` | `"true"` adds `bridge_work_report`, `bridge_doctor` and a fictional public demo at `/demo`. See [Work reports](docs/reports.md). Defaults to off. |
+| `CAPY_REPORT_CACHE_ENABLED` | `"true"` lets callers request 14-day encrypted report progress with `resume: true`. Requires reports, `SUBSCRIPTION_ENCRYPTION_KEY` and the read positions table. Defaults to off. |
 | `CAPY_DOCK_READS_ENABLED` | `"true"` adds organization Dock discovery for unrestricted profiles. It grants no placement control. |
 | `CAPY_EXECUTION_TARGETS_ENABLED` | The string `"true"` lets approved clients [choose where work runs](#choosing-where-work-runs). |
 | `CAPY_THREAD_CHOICE_ENABLED` | Lets `capy_thread_create` [choose a model and machine size](#choosing-a-model-and-machine-size). `"true"` for every profile, or a JSON array of profile ids. |
@@ -348,7 +358,7 @@ To admit another standards-following remote MCP client, list its exact OAuth red
 
 Take the address from the client's documentation, or from the error it shows when sign-in is refused. An entry the Worker cannot accept, or one on a built-in client's host, switches sign-in off for every client until you fix it. A typing mistake therefore cannot widen access.
 
-Every connection, from any client, still needs your approval with a pairing code behind Access, and gets the same Capy access as any other. Claude and clients admitted by address get the Capy tools only. Event subscriptions, wakes and changes to the thread watch list stay with ChatGPT.
+Each client needs a pairing code and an approval behind Access. Its grant and profile control what it can do. Only a write-enabled ChatGPT connection can subscribe to events, receive wakes or change the thread watch list.
 
 Any program on the same computer can claim a loopback address, so approve a pairing code only for a sign-in you started yourself.
 
@@ -358,11 +368,13 @@ Any program on the same computer can claim a loopback address, so approve a pair
 
 ## Optional read tools
 
-Leave the settings unset to keep the existing catalog. Each setting accepts the lowercase string `"true"`. Refresh the client's tool list after deployment. These reads need no new credentials. Only the catch-up setting needs a new table on older installations.
+Leave the settings unset to keep the existing catalog. Each setting accepts the lowercase string `"true"`. Refresh the client's tool list after deployment. These reads need no new credentials. On older installations, catch-up and resumable reports need the read positions table.
 
 - `CAPY_WORK_OVERVIEW_ENABLED` adds `bridge_attention_inbox`, `bridge_recent_messages`, `bridge_thread_progress` and `bridge_work_preflight` to both clients. A progress request opens one short Capy stream. It does not subscribe to events or turn on notifications.
 - `CAPY_REPORTS_ENABLED` works independently. Reports use the existing usage scope when available. Leave usage off to omit charges. Review the [GitHub disclosure](docs/reports.md#check-delivery) and your privacy notice before enabling reports. No GitHub secret or database migration is needed.
-- `CAPY_CATCH_UP_ENABLED` adds `since` and `includeEvidence` to the inbox. On an existing database, follow [Upgrading](docs/operations.md#upgrading) and apply `migrations/0010-read-positions.sql` before turning this on. A fresh `schema.sql` already includes it. Review the [storage limits](SECURITY.md) and update the privacy notice. The inbox uses the existing usage scope and never enables billing access.
+- `CAPY_REPORT_CACHE_ENABLED` lets a report caller opt in to encrypted progress. Apply `migrations/0010-read-positions.sql` if the existing database lacks that table. Confirm the encryption key and update the privacy notice first. Without `resume: true` the report does not use the store.
+- `bridge_doctor` is available to read-only connections and when work overview or reports are on. It checks the effective tool list, version, project access and configured storage. See [operations](docs/operations.md#is-it-working).
+- `CAPY_CATCH_UP_ENABLED` adds `since` and `includeEvidence` to the inbox. With reports enabled, `includeReport` adds a weekly sample to the inbox. On an existing database, follow [Upgrading](docs/operations.md#upgrading) and apply `migrations/0010-read-positions.sql` before turning this on. A fresh `schema.sql` already includes it. Review the [storage limits](SECURITY.md) and update the privacy notice. The inbox uses the existing usage scope and never enables billing access.
 - `RESOURCE_PLANNING_ENABLED` adds the cloud workload input to preflight and enables the standalone planner. Preflight can only read included minutes when this same connection already has `capy_usage_balance`. Leave usage and fleet scope unchanged if the profile should not see them.
 - `CAPY_DOCK_READS_ENABLED` makes `capy_docks_list` available by itself. It also adds the Dock input to preflight when both tools are enabled. A profile limited to named projects gets neither Dock lookup. A Dock and a cloud plan are separate alternatives. Compare them with separate calls.
 
@@ -401,6 +413,8 @@ Hitch does not start Capy code reviews. Start a review in Capy itself, from the 
 A review can use your plan's review allowance or credits, so approve each one yourself for that exact pull request and commit when it runs. A Worker setting does not count as that approval. Whether an MCP client asks for confirmation is up to the client; Hitch cannot require it.
 
 ## Wakes (optional)
+
+Wakes require a write-enabled Worker and a write-enabled ChatGPT connection. Read-only mode pauses the scheduled handler.
 
 A wake is a signed notification that prompts a subscribed host to re-read Capy. It is never an instruction. With wakes on, the Worker scans Capy once a minute and posts a wake when an issue the profile is involved in changes, or when the profile is tagged in a watched thread.
 

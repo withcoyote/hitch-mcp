@@ -82,3 +82,22 @@ test('ordinary JSON, YAML and Markdown that mention the API description are stil
   const result = r.manifest('--write');
   assert.equal(result.status, 0, result.stderr);
 });
+
+test('release checks reject private settings and cached state even if staged', t => {
+  const r = repository(t, { 'src/worker.mjs':'export default {};\n' });
+  for (const [name,content] of [['report.txt','<!doctype html><html><span>Private report</span></html>'],
+    ['week.json',JSON.stringify({window:{},coverage:{},weekly:{},costs:{},delivery:{},performance:{},overlap:{}})]]) {
+    r.write(name,content);
+    r.git('add',name);
+    assert.match(r.manifest('--write').stderr,/private configuration or state/);
+    r.git('rm','--cached','-q',name);
+  }
+  for (const name of ['.dev.vars','.env.local','wrangler.jsonc','a/wrangler.toml','.wrangler/state/data','local.hitch','secret.key','data.sqlite']) {
+    r.write(name,'example data');
+    r.git('add',name);
+    const result = r.manifest('--write');
+    assert.equal(result.status,1,name);
+    assert.match(result.stderr,/private configuration or state/);
+    r.git('rm','--cached','-q',name);
+  }
+});

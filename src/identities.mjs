@@ -1,11 +1,13 @@
 // Trusted deployment configuration selects Capy principals. OAuth approval pins one identity to a
 // grant; chat labels, tool arguments, request headers, and MCP metadata never select a principal.
 // All profiles share the SAME D1 so token revocation remains authoritative at every SQL fence.
+import { readOnlyInstall } from './access-mode.mjs';
+
 const LEGACY = 'legacy', MAX_PROFILES = 8, MAX_PROJECTS = 16, MAX_CONFIG_BYTES = 16_384, MAX_GRANTS = 4096;
 const ID = /^[a-z][a-z0-9_]{0,47}$/;
 const BINDING = /^[A-Z][A-Z0-9_]{0,63}$/;
 const ACTOR = /^[A-Za-z0-9][A-Za-z0-9_-]{0,159}$/;
-const PROJECT = /^project_[A-Za-z0-9_-]{1,120}$/;
+export const projectIdPattern = /^project_[A-Za-z0-9_-]{1,120}$/;
 // The kind of Capy principal a profile's key acts as: a member ("user") or a Capy service user ("service").
 const ACTOR_KINDS = new Set(['user', 'service']);
 const actorKind = value => value === undefined ? 'user' : ACTOR_KINDS.has(value) ? value : null;
@@ -22,7 +24,7 @@ const displayName = target => validTarget(target) ? target[0].toUpperCase() + ta
 // Every other setting the Worker reads. A profile's key is read from its binding and the binding is removed from every
 // resolved environment, so naming one of these would both use its value as a Capy key and switch the setting off.
 // CAPY_API_KEY stays open: it is the legacy profile's own binding.
-const RESERVED_BINDINGS = new Set(['DB', 'CAPY_THREAD_CHOICE_ENABLED', 'TARGET', 'ACTOR_ID', 'ACTOR_KIND', 'IDENTITY_ID', 'BRIDGE_IDENTITIES_JSON', 'CAPY_PROJECT_IDS',
+const RESERVED_BINDINGS = new Set(['DB', 'HITCH_READ_ONLY', 'CAPY_REPORT_CACHE_ENABLED', 'CAPY_THREAD_CHOICE_ENABLED', 'TARGET', 'ACTOR_ID', 'ACTOR_KIND', 'IDENTITY_ID', 'BRIDGE_IDENTITIES_JSON', 'CAPY_PROJECT_IDS',
   'OWNERSHIP_IDENTITY_ID', 'OWNERSHIP_NAMESPACE', 'CAPY_USAGE_SCOPE_JSON', 'SUBSCRIPTION_ENCRYPTION_KEY',
   'ACCESS_TEAM_DOMAIN', 'ACCESS_AUD', 'OWNER_EMAIL', 'CALLBACK_HOSTS', 'WORKSPACE_AGENT_TOKEN',
   'BRIDGE_PROFILE_ENABLED', 'BRIDGE_PROFILE_LABEL', 'BRIDGE_PROFILE_NAME', 'BRIDGE_PROFILE_NAMESPACE', 'BRIDGE_PROFILE_NICKNAME', 'CAPY_EXECUTION_TARGETS_ENABLED',
@@ -89,7 +91,7 @@ function parseRegistry(configured) {
           !binding(profile.credential_binding) || !actor(profile.actor_id) || !actorKind(profile.actor_kind) ||
           !validTarget(profile.target)) return null;
       if (profile.project_ids !== '*' && (!Array.isArray(profile.project_ids) || !profile.project_ids.length ||
-          profile.project_ids.length > MAX_PROJECTS || !profile.project_ids.every(id => typeof id === 'string' && PROJECT.test(id)) ||
+          profile.project_ids.length > MAX_PROJECTS || !profile.project_ids.every(id => typeof id === 'string' && projectIdPattern.test(id)) ||
           new Set(profile.project_ids).size !== profile.project_ids.length)) return null;
     }
     return deepFreeze(entries);
@@ -160,7 +162,7 @@ function currentProfile(env) {
 }
 
 export const identityEnabled = env => currentProfile(env) !== null;
-const permitsProject = (profile, id) => profile !== null && typeof id === 'string' && PROJECT.test(id) &&
+const permitsProject = (profile, id) => profile !== null && typeof id === 'string' && projectIdPattern.test(id) &&
   (profile.projectIds === '*' || profile.projectIds.includes(id));
 export const projectAllowed = (env, id) => permitsProject(currentProfile(env), id);
 
@@ -244,9 +246,10 @@ export async function approveIdentity(env, pairingCode, id, now = Date.now(), re
     root.DB.prepare(`UPDATE oauth_requests SET approved = 1
       WHERE pairing_code = ? AND approved = 0 AND code_hash IS NULL AND (? IS NULL OR id = ?)
         AND MIN(expires_at, ?) > MAX(?, ${SQL_NOW})
+        AND (? = 0 OR (length(id) = 29 AND substr(id, 1, 5) = 'read_' AND id NOT GLOB '*[^A-Za-z0-9_-]*'))
         AND COALESCE((SELECT identity_id = ? FROM oauth_grant_identities WHERE grant_id = oauth_requests.id),
                      (SELECT count(*) FROM oauth_grant_identities) < ?)`)
-      .bind(pairingCode, requestId, requestId, ownerUntil, now, id, MAX_GRANTS),
+      .bind(pairingCode, requestId, requestId, ownerUntil, now, Number(readOnlyInstall(root)), id, MAX_GRANTS),
     root.DB.prepare(`INSERT INTO oauth_grant_identities (grant_id, identity_id, approved_at)
       SELECT id, ?, ? FROM oauth_requests WHERE pairing_code = ? AND approved = 1 AND changes() = 1
       ON CONFLICT(grant_id) DO NOTHING`).bind(id, now, pairingCode),
